@@ -13,8 +13,8 @@ class Voice extends EventEmitter {
   async speak(text){this.spoken=text;}
   close(){this.closed=true;this.emit("closed");}
 }
-async function setup(t){
-  const gateway=createOwnerDeepgram({secret,key:'secret-not-sent',client:{},Voice});
+async function setup(t,options={}){
+  const gateway=createOwnerDeepgram({secret,key:'secret-not-sent',client:{},Voice,...options});
   const server=http.createServer(gateway.handle);server.on('upgrade',gateway.upgrade);
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin=`http://127.0.0.1:${server.address().port}`;
@@ -42,4 +42,45 @@ test('cross-origin audio upgrade is refused',async t=>{
   const {origin,mint}=await setup(t);const ticket=await(await mint()).json();
   const ws=new WebSocket(origin.replace('http:','ws:'),['bms-owner-audio-v2',ticket.token],{origin:'https://foreign.test'});ws.on('error',()=>{});t.after(()=>ws.terminate());
   const [,res]=await once(ws,'unexpected-response');assert.equal(res.statusCode,403);res.resume();ws.terminate();
+});
+
+test('expired tickets and replaced tickets cannot start an audio session',async t=>{
+  let time=0;const {origin,mint}=await setup(t,{now:()=>time});
+  const first=await(await mint()).json();const second=await(await mint()).json();
+  for(const ticket of [first,second]){
+    if(ticket===second)time=30001;
+    const ws=new WebSocket(origin.replace('http:','ws:'),['bms-owner-audio-v2',ticket.token],{origin:'http://localhost:3002'});
+    ws.on('error',()=>{});t.after(()=>ws.terminate());
+    const [,res]=await once(ws,'unexpected-response');assert.equal(res.statusCode,403);res.resume();ws.terminate();
+  }
+});
+
+test('one identity cannot open parallel sessions and capacity is enforced at upgrade',async t=>{
+  const {origin,mint}=await setup(t,{maxSessions:1});
+  const first=await(await mint()).json();
+  const other=await(await mint({safetyIdentifier:'b'.repeat(64)})).json();
+  const ws=new WebSocket(origin.replace('http:','ws:'),['bms-owner-audio-v2',first.token],{origin:'http://localhost:3002'});
+  t.after(()=>ws.terminate());const ready=once(ws,'message');await once(ws,'open');await ready;
+  assert.equal((await mint()).status,429);
+  const full=new WebSocket(origin.replace('http:','ws:'),['bms-owner-audio-v2',other.token],{origin:'http://localhost:3002'});
+  full.on('error',()=>{});t.after(()=>full.terminate());
+  const [,res]=await once(full,'unexpected-response');assert.equal(res.statusCode,403);res.resume();full.terminate();
+});
+
+test('unadvertised model tools are stopped before reaching the owner browser',async t=>{
+  const {origin,mint}=await setup(t);const ticket=await(await mint()).json();
+  const ws=new WebSocket(origin.replace('http:','ws:'),['bms-owner-audio-v2',ticket.token],{origin:'http://localhost:3002'});
+  t.after(()=>ws.terminate());const ready=once(ws,'message');await once(ws,'open');await ready;
+  const message=once(ws,'message');const closed=once(ws,'close');
+  Voice.instances.at(-1).emit('event',{type:'response.event',event:{item:{type:'function_call',name:'delete_everything',call_id:'forged'}}});
+  assert.equal(JSON.parse((await message)[0]).code,'TOOL_NOT_ALLOWED');await closed;
+});
+
+test('replayed tool output closes the session instead of continuing twice',async t=>{
+  const {origin,mint}=await setup(t);const ticket=await(await mint()).json();
+  const ws=new WebSocket(origin.replace('http:','ws:'),['bms-owner-audio-v2',ticket.token],{origin:'http://localhost:3002'});
+  t.after(()=>ws.terminate());const ready=once(ws,'message');await once(ws,'open');await ready;
+  Voice.instances.at(-1).pending.set('once',{});
+  const output=JSON.stringify({type:'conversation.item.create',item:{type:'function_call_output',call_id:'once',output:'{}'}});
+  ws.send(output);const closed=once(ws,'close');ws.send(output);await closed;
 });
