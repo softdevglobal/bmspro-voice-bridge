@@ -189,7 +189,7 @@ export function authorized(header, secret) {
  * allowed tool list. Failures return a status and a fixed diagnostic code, never credentials or payloads.
  * `fetcher` is replaceable in tests.
  */
-export function createOwnerVoiceHandler({secret, apiKey, model = 'gpt-realtime-2.1', fetcher = fetch}) {
+export function createOwnerVoiceHandler({secret, apiKey, model = 'gpt-realtime-2.1', fetcher = fetch, authorizeControl = () => true}) {
   return async (request, response) => {
     const fail = (status, code) => {
       if (response.destroyed) return;
@@ -220,6 +220,7 @@ export function createOwnerVoiceHandler({secret, apiKey, model = 'gpt-realtime-2
         return fail(400);
       }
       const {sdp, session, safetyIdentifier} = payload ?? {};
+      if (!authorizeControl(request, Buffer.concat(chunks), payload?.businessId)) return fail(401, 'bridge_authorization');
       if (
         typeof sdp !== 'string' ||
         !/^v=0\r?\n/.test(sdp) ||

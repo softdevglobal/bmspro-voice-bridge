@@ -99,7 +99,7 @@ export function originate(
  *   handle(req, res, purpose)  the HTTP endpoint. Validates input, dedupes by request id (result kept for an
  *                              hour), allows one dial at a time and at most 100 tracked attempts (else 429).
  */
-export function createSophieCallback({env, bridgeSecret, resolveRoute, hasCapacity, dial = originate}) {
+export function createSophieCallback({env, bridgeSecret, resolveRoute, hasCapacity, dial = originate, authorizeControl = () => true}) {
   const did = env.BMSPRO_CALLBACK_PILOT_DID?.trim();
   const mobile = env.BMSPRO_CALLBACK_PILOT_MOBILE?.trim();
   const username = env.BMSPRO_CALLBACK_AMI_USER?.trim();
@@ -128,6 +128,7 @@ export function createSophieCallback({env, bridgeSecret, resolveRoute, hasCapaci
       if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return send(401,{});
       const url=new URL(request.url,'http://localhost');
       const id=url.searchParams.get('id'),did=url.searchParams.get('did'),businessId=url.searchParams.get('businessId');
+      if(!authorizeControl(request,'',businessId))return send(401,{});
       if(!/^[a-f0-9]{64}$/.test(id??'')||!/^\d{6,15}$/.test(did??'')||!businessId||businessId.length>128)return send(400,{});
       const row=results.get(id);
       if(!row||row.did!==did||row.businessId!==businessId)return send(404,{status:'NOT_FOUND'});
@@ -156,6 +157,7 @@ export function createSophieCallback({env, bridgeSecret, resolveRoute, hasCapaci
           if (Buffer.byteLength(body) > 8192) return send(413, {});
         }
         input = JSON.parse(body);
+        if(!authorizeControl(request,body,input?.businessId))return send(401,{});
       } catch {
         return send(400, {});
       } finally {

@@ -5,7 +5,7 @@ import {originateLiveJoin} from './trade-live-join.mjs';
 const callIdPattern = /^[0-9a-f-]{36}$/;
 const silence = Buffer.alloc(160, 0xff);
 
-export function createLiveListen(secret, {joinConfig = null, resolveRoute, join = originateLiveJoin} = {}) {
+export function createLiveListen(secret, {joinConfig = null, resolveRoute, join = originateLiveJoin, authorizeControl = () => true} = {}) {
   const calls = new Map();
   const expected = Buffer.from('Bearer ' + secret);
 
@@ -46,6 +46,7 @@ export function createLiveListen(secret, {joinConfig = null, resolveRoute, join 
         return;
       }
       const url = new URL(req.url, 'http://localhost');
+      if (!authorizeControl(req, '', businessId)) { res.writeHead(401).end(); return; }
       const send = (status, body) => res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}).end(JSON.stringify(body));
       if (url.pathname === '/live-listen/join') {
         if (req.method !== 'POST') return send(405, {});

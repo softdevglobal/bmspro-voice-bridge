@@ -31,6 +31,8 @@ import {clearVoiceGuide} from '../agents/trade/trade-tools.mjs'; // clear, stead
 import {createOwnerDeepgram} from '../agents/trade/trade-owner-deepgram.mjs';
 import {DeepgramVoice} from '../audio/providers/deepgram.mjs';
 import {loadAudioProviderConfig, useDeepgram} from '../audio/providers/config.mjs';
+import {createMediaAccessPolicy, boundedInteger, localTranscriptsEnabled} from '../security/bridge-boundaries.mjs';
+import {createControlVerifier} from '../security/control-requests.mjs';
 
 const audioProviderConfig = await loadAudioProviderConfig();
 
@@ -122,26 +124,41 @@ const bindIsTailscale = bindOctets.length === 4 && bindOctets.every((value, inde
   bindOctets[0] === 100 && bindOctets[1] >= 64 && bindOctets[1] <= 127;
 if (!bindIsLoopback && !bindIsTailscale) throw new Error('BMSPRO_BIND_HOST must be loopback or this server’s Tailscale IPv4 address.');
 const activeCalls = new Set();
+const mediaAllowed = createMediaAccessPolicy();
+const maxCallSeconds = boundedInteger(process.env, 'BMSPRO_MAX_CALL_SECONDS', 1800, 60, 14400);
+const maxToolCalls = boundedInteger(process.env, 'BMSPRO_MAX_TOOL_CALLS', 100, 10, 1000);
 const stopCalls = new Map();
 let shuttingDown = false;
+if (process.env.BMSPRO_REQUIRE_SIGNED_CONTROL === 'true' && (!process.env.BMSPRO_CONTROL_SIGNING_SECRET?.trim() ||
+    process.env.BMSPRO_CONTROL_SIGNING_SECRET.trim() === tenantRoutes.directTrade?.token)) {
+  throw new Error('Signed control enforcement requires a separate BMSPRO_CONTROL_SIGNING_SECRET.');
+}
+const authorizeControl = tenantRoutes.directTrade ? createControlVerifier({
+  secret: process.env.BMSPRO_CONTROL_SIGNING_SECRET?.trim() || tenantRoutes.directTrade.token,
+  required: process.env.BMSPRO_REQUIRE_SIGNED_CONTROL === 'true',
+}) : () => false;
 const sophieCallback = createSophieCallback({
+  authorizeControl,
   env: process.env, bridgeSecret: tenantRoutes.directTrade?.token,
   resolveRoute: did => resolveConfigForDid(did, tenantRoutes),
   hasCapacity: () => !shuttingDown && activeCalls.size < maxCalls,
 });
 const ownerVoice = process.env.BMSPRO_OWNER_VOICE_ENABLED === 'true' && tenantRoutes.directTrade
   ? createOwnerVoiceHandler({
+      authorizeControl,
       secret: tenantRoutes.directTrade.token,
       apiKey: process.env.OPENAI_API_KEY,
       model: process.env.OPENAI_REALTIME_MODEL?.trim() || undefined,
     })
   : null;
 const ownerDeepgram = process.env.BMSPRO_OWNER_VOICE_ENABLED === 'true' && process.env.BMSPRO_OWNER_DEEPGRAM_ENABLED === 'true' && tenantRoutes.directTrade
-  ? createOwnerDeepgram({secret:tenantRoutes.directTrade.token,key:audioProviderConfig.key,client}) : null;
+  ? createOwnerDeepgram({authorizeControl,secret:tenantRoutes.directTrade.token,key:audioProviderConfig.key,client,
+      maxSessions: boundedInteger(process.env, 'BMSPRO_OWNER_MAX_SESSIONS', 4, 1, 32)}) : null;
 if(ownerDeepgram && !audioProviderConfig.key) throw new Error('Owner Deepgram requires the Deepgram audio provider and secret.');
 // ---- HTTP server for health checks and authenticated owner voice setup ----
 const liveListen = process.env.BMSPRO_LIVE_LISTEN_ENABLED === 'true' && tenantRoutes.directTrade
   ? createLiveListen(tenantRoutes.directTrade.token, {
+      authorizeControl,
       joinConfig: loadLiveJoin(), resolveRoute: did => resolveConfigForDid(did, tenantRoutes),
     }) : null;
 const server = http.createServer((req, res) => {
@@ -173,10 +190,19 @@ const server = http.createServer((req, res) => {
   res.end(JSON.stringify(req.url === '/health' ? {status: 'listening', activeCalls: activeCalls.size, maxCalls, routing: 'backend-did-mappings'} : {error: 'not found'}));
 });
 // ---- WebSocket server for Asterisk audio (/media), subprotocol "media" ----
+// Bound unauthenticated HTTP connections before any provider or tool session opens.
+server.maxConnections = boundedInteger(process.env, 'BMSPRO_MAX_CONNECTIONS', 128, 16, 1024);
+server.maxHeadersCount = 32;
+server.headersTimeout = 10000;
+server.requestTimeout = 15000;
 const wss = new WebSocketServer({noServer: true, maxPayload: 65500,
   handleProtocols: protocols => protocols.has('media') ? 'media' : false});
 server.on('upgrade', (req, socket, head) => {
   if(req.url==='/owner-voice/audio' && ownerDeepgram && !shuttingDown){ownerDeepgram.upgrade(req,socket,head);return;}
+  if (req.url === '/media' && !mediaAllowed(req)) {
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    return;
+  }
   if (req.url !== '/media' || shuttingDown || activeCalls.size >= maxCalls || !req.headers['sec-websocket-protocol']?.split(',').map(x => x.trim()).includes('media')) {
     socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
     return;
@@ -193,7 +219,7 @@ wss.on('connection', media => {
   const id = callId.slice(0, 8); // short ID for log lines
   const log = message => console.log(`${new Date().toISOString()} [${id}] ${message}`);
   // Transcript file writer 
-  const transcript = process.env.BMSPRO_TRANSCRIPTS_ENABLED === 'false' ? null : createCallTranscript({
+  const transcript = !localTranscriptsEnabled() ? null : createCallTranscript({
     callId, directory: process.env.BMSPRO_TRANSCRIPTS_DIR || './transcripts',
     onError: () => log('Transcript file could not be written; call continues.'),
   });
@@ -212,6 +238,7 @@ wss.on('connection', media => {
   let dialog = null; // per-call dialog manager, created once the agent session is open
   let toolQueue = Promise.resolve();
   const handledCalls = new Set();
+  let toolCallCount = 0;
   let queue = Buffer.alloc(0), finalTimer;
   let outputQueueGuard=createOutputQueueGuard();
   let synthesisBuffering=false, synthesisComplete=false;
@@ -301,7 +328,7 @@ wss.on('connection', media => {
   // final cleanup 
   const release = () => {
     if (released) return;
-    released = true; clearTimeout(finalTimer); activeCalls.delete(media); stopCalls.delete(media);
+    released = true; clearTimeout(finalTimer); clearTimeout(durationTimer); activeCalls.delete(media); stopCalls.delete(media);
     void transcript?.close(endReason);
   };
     // End the call for any reason (hangup, error, timeout, shutdown). Safe to call repeatedly.
@@ -404,8 +431,10 @@ wss.on('connection', media => {
   });
   stopCalls.set(media, () => finish('bridge stopping'));
   const setupTimer = setTimeout(() => finish('setup timeout'), 60000);
+  const durationTimer = setTimeout(() => finish('call duration limit'), maxCallSeconds * 1000);
   const runTool = item => {
     if (closing || typeof item.call_id !== 'string' || handledCalls.has(item.call_id)) return;
+    if (++toolCallCount > maxToolCalls) return finish('tool call limit');
     handledCalls.add(item.call_id);
     toolQueue = toolQueue.then(async () => {
       if (closing) return;

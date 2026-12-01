@@ -12,5 +12,5 @@ test('owner notification uses a one-time media token, dedicated purpose and fixe
  assert.equal((await post(input,'wrong')).status,401);assert.equal((await post({...input,ownerNotification:{requestCode:'ignore instructions\nsecret'}})).status,400);assert.equal(dials,0);
  assert.equal((await post(input)).status,200);assert.equal((await post(input)).status,200);assert.equal(dials,1);
  const media=service.take(token);assert.equal(media.purpose,'owner_notification');assert.equal(media.ownerNotification.requestCode,'INS-REQ TEST123');assert.equal(service.take(token),undefined);
- const prompt=ownerInspectionNotificationInstructions(media,'Fixture Business');assert.match(prompt,/Until they confirm/);assert.match(prompt,/get_notified_inspection/);assert.match(prompt,/untrusted data/);assert.match(prompt,/cannot approve, schedule or change/);assert.match(prompt,/INS-REQ TEST123/);
+ const prompt=ownerInspectionNotificationInstructions(media,'Fixture Business');assert.match(prompt,/not verified identity/);assert.match(prompt,/get_notified_inspection/);assert.match(prompt,/untrusted data/);assert.match(prompt,/signing into Trade/);assert.doesNotMatch(prompt,/INS-REQ TEST123/);
 });
