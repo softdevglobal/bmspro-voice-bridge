@@ -1,6 +1,7 @@
 // Speech transport adapter for the existing bridge. Business tool execution remains in bridge.mjs.
 import {EventEmitter} from 'node:events';
 import {WebSocket} from 'ws';
+import {agentVoice} from '../../agents/trade/agent-identity.mjs';
 /** Keep display formatting out of TTS; preserve the answer's words and numbers. */
 export function spokenText(text) {
   return text
@@ -14,8 +15,8 @@ export function spokenText(text) {
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 export class DeepgramVoice extends EventEmitter {
-  constructor(client,{key,greeting,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,Socket=WebSocket}) {
-    super();if(!((encoding==='mulaw'&&sampleRate===8000)||(encoding==='linear16'&&sampleRate===24000)))throw new Error('Unsupported audio format');this.acknowledgeLookups=acknowledgeLookups;this.encoding=encoding;this.sampleRate=sampleRate;this.client=client;this.key=key;this.Socket=Socket;this.greeting=greeting;this.callerSpeaking=false;
+  constructor(client,{key,greeting,voice,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,Socket=WebSocket}) {
+    super();if(!((encoding==='mulaw'&&sampleRate===8000)||(encoding==='linear16'&&sampleRate===24000)))throw new Error('Unsupported audio format');this.acknowledgeLookups=acknowledgeLookups;this.encoding=encoding;this.sampleRate=sampleRate;this.client=client;this.key=key;this.Socket=Socket;this.greeting=greeting;this.voice=agentVoice(voice);this.callerSpeaking=false;
     this.socket=new EventEmitter();this.socket.readyState=0;
     this.socket.platformSocket={bufferedAmount:0,terminate:()=>this.close()};
     this.input=[];this.parts=[];this.epoch=0;this.serial=Promise.resolve();this.pending=new Map();this.connections=new Set();this.started=Date.now();this.greeted=false;
@@ -110,7 +111,7 @@ export class DeepgramVoice extends EventEmitter {
     if(this.preparedSpeech?.epoch===epoch&&(!this.preparedSpeech.ws||this.preparedSpeech.ws.readyState===1))return this.preparedSpeech.promise;
     const state={epoch,ws:null};this.preparedSpeech=state;
     const started=performance.now();
-    state.promise=this.open('speak',{model:'aura-2-asteria-en'},(data,binary)=>{
+    state.promise=this.open('speak',{model:this.voice},(data,binary)=>{
       if(epoch!==this.epoch||this.closed)return;
       if(binary){
         if(!state.sent)return;

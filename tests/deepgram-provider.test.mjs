@@ -38,6 +38,21 @@ test('AU recognition/synthesis share PCMU and privacy flags; audio uses existing
     voice.send({type:'session.input_audio.append',audio:Buffer.alloc(160,255).toString('base64')});assert.equal(asr.sent.at(-1).length,160);
   }finally{voice.close();}
 });
+test('each call uses its selected Aura voice without changing the next tenant',async()=>{
+  const voices=['aura-2-thalia-en','aura-2-luna-en','aura-2-arcas-en','aura-2-zeus-en',undefined];
+  const opened=await Promise.all(voices.map(async selected=>{
+    const voice=new DeepgramVoice({responses:{create:async()=>({output:[]})}},{key:'fixture',voice:selected,Socket,greeting:'Hello, my name is Maya.'});
+    await once(voice.socket,'open');
+    voice.send({type:'session.start',session:{instructions:'Greet',input:[],delegation:{responses:{instructions:'rules',tools:[]}}}});
+    voice.send({type:'session.commentary.append',content:'greeting chunk'});
+    for(let attempt=0;attempt<20&&!voice.tts;attempt++)await tick();
+    return voice;
+  }));
+  try{
+    assert.deepEqual(opened.map(voice=>voice.tts.url.searchParams.get('model')),
+      ['aura-2-thalia-en','aura-2-luna-en','aura-2-arcas-en','aura-2-zeus-en','aura-2-asteria-en']);
+  }finally{opened.forEach(voice=>voice.close());}
+});
 test('barge-in closes old synthesis and discards its late audio',async()=>{
   const {voice,asr,events}=await setup();
   try{

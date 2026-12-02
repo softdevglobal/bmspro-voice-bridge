@@ -33,6 +33,17 @@ test('Trade discovers any dashboard-mapped DID without a bridge DID list or Comm
   assert.equal(first.businessId, 'business-a', 'an existing call retains its original business binding');
 });
 
+test('Trade discovery carries the selected agent identity into inbound calls', async () => {
+  const routes = loadTenantRoutes(env);
+  const route = await resolveConfigForDid(did, routes, async () => json({
+    matched: true, brand: 'trade', did, businessId: 'business-a',
+    profile: {businessName: 'Test Trade', timezone: 'Australia/Melbourne',
+      agentName: 'Maya', agentVoice: 'aura-2-thalia-en'},
+  }));
+  assert.equal(route.discoveredProfile.agentName, 'Maya');
+  assert.equal(route.discoveredProfile.agentVoice, 'aura-2-thalia-en');
+});
+
 test('unmapped numbers retain verified Black/Pink routing without leaking the Trade credential', async () => {
   const routes = loadTenantRoutes(env);
   for (const brand of ['black', 'pink']) {

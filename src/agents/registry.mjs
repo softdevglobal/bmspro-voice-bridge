@@ -4,6 +4,7 @@ import {openBusinessSession} from './black/business-tools.mjs';
 import {openOnboardingSession} from './onboarding/onboarding-tools.mjs';
 import {openTradeSession, tradeOpeningQuestion} from './trade/trade-tools.mjs';
 import {openPinkSession} from './pink/pink-tools.mjs';
+import {agentName} from './trade/agent-identity.mjs';
 
 // Modes come from tenant-routing.mjs. Black uses 'receptionist'.
 export const AGENT_MODES = Object.freeze(['receptionist', 'trade', 'pink', 'onboarding']);
@@ -18,8 +19,8 @@ export function openAgentSession(config, timing) {
 
 const greetingRules =
   'Pronounce Sophie as SOH-fee. Then pause and listen. Do not call a tool before greeting.';
-const speak = sentence =>
-  `Speak this greeting in English, preserving the complete sentence "My name is Sophie": "${sentence}" ${greetingRules}`;
+const speak = (sentence, name='Sophie') =>
+  `Speak this greeting in English, preserving the complete sentence "My name is ${name}": "${sentence}" ${name === 'Sophie' ? greetingRules : 'Then pause and listen. Do not call a tool before greeting.'}`;
 
 /** The fixed opening line Sophie must say for this mode. */
 export function openingGreeting(config) {
@@ -33,7 +34,8 @@ export function openingGreeting(config) {
     );
   if (config.mode === 'trade')
     return speak(
-      `Hi, thanks for calling ${JSON.stringify(config.businessName)}. My name is Sophie, your AI receptionist. ${tradeOpeningQuestion(config)}`,
+      `Hi, thanks for calling ${JSON.stringify(config.businessName)}. My name is ${agentName(config.agentName)}, your AI receptionist. ${tradeOpeningQuestion(config)}`,
+      agentName(config.agentName),
     );
   return speak(
     `Hello, thank you for calling ${JSON.stringify(config.workshop)}, ${JSON.stringify(config.branch)}. My name is Sophie, your AI receptionist. How can I help?`,

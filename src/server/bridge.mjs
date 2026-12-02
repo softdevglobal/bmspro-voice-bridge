@@ -29,6 +29,7 @@ import {CUSTOMER_ACCESS_RULE, OWNER_INBOUND_GREETING, isOwnerCandidate, recogniz
 import {ownerRequestedCallInstructions,ownerRequestedCallGreeting} from '../agents/trade/trade-owner-requested-call.mjs';
 import {clearVoiceGuide} from '../agents/trade/trade-tools.mjs'; // clear, steady phone delivery for the greeting-first start
 import {createOwnerDeepgram} from '../agents/trade/trade-owner-deepgram.mjs';
+import {agentName, agentVoice} from '../agents/trade/agent-identity.mjs';
 import {DeepgramVoice} from '../audio/providers/deepgram.mjs';
 import {loadAudioProviderConfig, useDeepgram} from '../audio/providers/config.mjs';
 import {createMediaAccessPolicy, boundedInteger, localTranscriptsEnabled} from '../security/bridge-boundaries.mjs';
@@ -381,10 +382,15 @@ wss.on('connection', media => {
   };
   const connectVoice = () => {
     const deepgram = useDeepgram(audioProviderConfig, businessConfig);
+    const selectedName = businessConfig.mode === 'trade'
+      ? agentName(businessConfig.discoveredProfile?.agentName ?? businessConfig.agentName) : 'Sophie';
+    const selectedVoice = businessConfig.mode === 'trade'
+      ? agentVoice(businessConfig.discoveredProfile?.agentVoice ?? businessConfig.agentVoice) : undefined;
+    if (businessConfig.mode === 'trade') log(`Agent identity: source=${businessConfig.discoveredProfile?.agentName && businessConfig.discoveredProfile?.agentVoice ? 'discovery' : businessConfig.agentName && businessConfig.agentVoice ? 'profile' : 'default'} name=${selectedName} voice=${selectedVoice}`);
     outputQueueGuard=createOutputQueueGuard({deepgram});
     log(`Connecting speech provider: ${deepgram ? 'deepgram-au' : 'gpt-live'}.`);
-    live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, acknowledgeLookups:true,
-        greeting: !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? OWNER_INBOUND_GREETING
+    live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, voice:selectedVoice, acknowledgeLookups:true,
+        greeting: (!outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? OWNER_INBOUND_GREETING
           : outbound?.purpose === 'owner_notification'
           ? ownerPhoneGreeting(outbound.customerName)
           : outbound?.purpose === 'owner_requested'
@@ -393,7 +399,7 @@ wss.on('connection', media => {
           ? `Hello, my name is Sophie, the AI assistant from ${businessConfig.discoveredProfile?.businessName || businessConfig.businessName || 'the business'}. May I speak with ${outbound.customerName || 'the intended contact'}?`
           : outbound
           ? `Hello, my name is Sophie, the AI assistant from ${businessConfig.discoveredProfile?.businessName || businessConfig.businessName || 'the business'}. I am returning a missed call. Is now a good time?`
-          : `Hi, thanks for calling ${businessConfig.discoveredProfile?.businessName || businessConfig.businessName || 'the business'}. My name is Sophie, your AI receptionist. How can I help?`,
+          : `Hi, thanks for calling ${businessConfig.discoveredProfile?.businessName || businessConfig.businessName || 'the business'}. My name is Sophie, your AI receptionist. How can I help?`).replace(/\bSophie\b/g, selectedName),
       })
       : new LiveWS(client, {reconnect: null, maxQueueSize: 64000});
     live.on('error', error => {
@@ -690,8 +696,12 @@ wss.on('connection', media => {
       setupStartedAt = performance.now();
       if (businessConfig.mode === 'trade') connectVoice();
       const discoveredProfile = businessConfig.discoveredProfile;
+      const callAgentName = businessConfig.mode === 'trade'
+        ? agentName(discoveredProfile?.agentName ?? businessConfig.agentName) : 'Sophie';
+      const renameAgent = text => businessConfig.mode === 'trade'
+        ? text.replace(/\bSophie\b/g, callAgentName) : text;
       const invoiceInstructions = invoiceCall ? invoiceFollowUpInstructions(outbound,discoveredProfile?.businessName) : '';
-      const focusedInstructions=quotationCall?quotationFollowUpInstructions(outbound,discoveredProfile?.businessName):ownerNotificationCall?ownerInspectionNotificationInstructions(outbound,discoveredProfile?.businessName):ownerCall?ownerRequestedCallInstructions(outbound,discoveredProfile?.businessName):invoiceInstructions;
+      const focusedInstructions=renameAgent(quotationCall?quotationFollowUpInstructions(outbound,discoveredProfile?.businessName):ownerNotificationCall?ownerInspectionNotificationInstructions(outbound,discoveredProfile?.businessName):ownerCall?ownerRequestedCallInstructions(outbound,discoveredProfile?.businessName):invoiceInstructions);
       let greetFirst = false;
       if (!focusedOutbound && businessConfig.mode === 'trade' && typeof discoveredProfile?.businessName === 'string' &&
           discoveredProfile.businessName.trim() && typeof discoveredProfile.timezone === 'string') {
@@ -702,12 +712,12 @@ wss.on('connection', media => {
       }
       const toolsUpdateId = `trade_tools_${callId}`;
       let toolsUpdateSent = false, setupFailed = false, callerSpokeBeforeTools = false, dateInstructions;
-      const backendPrompt = () => [
+      const backendPrompt = () => renameAgent([
         businessConfig.mode === 'trade' && !ownerNotificationCall ? CUSTOMER_ACCESS_RULE : '',
         businessSession.backendInstructions ?? backendInstructions(businessConfig), END_CALL_BACKEND_RULE,
         customerOutbound ? CALLBACK_REQUEST_RULE : '',
         businessSession.turnInstructions || '', dateInstructions, dialog?.enforce ? DIALOG_INSTRUCTIONS : '',
-      ].join(' ');
+      ].join(' '));
       const steerVoice = (suffix, content) => sendLiveContext(live, {
         type: 'session.instructions.append', event_id: `${suffix}_${callId}`, delegation_id: null, content,
       });
@@ -800,7 +810,7 @@ wss.on('connection', media => {
       }
 
          // ---- Step 3: pick the fixed Sophie greeting for this mode ---- 
-      const greeting = focusedOutbound
+      const greeting = renameAgent(focusedOutbound
         ? ownerNotificationCall ? `Say exactly: ${ownerPhoneGreeting(outbound.customerName)} Then listen. Keep the reason private until they confirm they can speak.` : ownerCall ? `Say this greeting, then listen: ${ownerRequestedCallGreeting(outbound,discoveredProfile?.businessName || businessConfig.businessName)}` : 'Introduce yourself and ask to speak with the intended contact. Keep the reason for the call private until they confirm.'
         : isOwnerCandidate(businessConfig.phoneCallerAccess)
         ? `Say this greeting exactly, then listen: ${OWNER_INBOUND_GREETING}`
@@ -808,7 +818,7 @@ wss.on('connection', media => {
         ? `Say you are Sophie, the AI assistant from ${JSON.stringify(discoveredProfile?.businessName ?? businessConfig.businessName ?? 'the business they called')}. Say you are returning a missed call and ask if now is a good time. Listen for a callback request if they are busy. Do not leave private information on voicemail.`
         : greetFirst
         ? `Greet the caller in English: "Hi, thanks for calling ${JSON.stringify(discoveredProfile.businessName)}. My name is Sophie, your AI receptionist. How can I help?" Then pause and listen. Pronounce Sophie as SOH-fee.`
-        : openingGreeting(businessConfig);
+        : openingGreeting(businessConfig));
       
       // ---- Step 4: open the OpenAI Live (realtime voice) connection ----
       if (!live) connectVoice();
@@ -837,7 +847,7 @@ wss.on('connection', media => {
             END_CALL_VOICE_RULE,
             greetFirst ? '' : businessSession.turnInstructions || '',
             dateInstructions,
-          ].join(' '),
+          ].map(renameAgent).join(' '),
           input: [{role: 'developer', content: [{type: 'input_text', text: greeting}]}],
           // Pin one voice for the whole call; changing voices between routes sounds like speaker switching.
           audio: {format: {type: 'audio/pcmu', rate: 8000}, output: {voice: 'shimmer'}},
