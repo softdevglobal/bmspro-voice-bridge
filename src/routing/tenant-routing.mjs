@@ -247,6 +247,8 @@ export async function resolveConfigForDid(did, routes, fetcher = fetch) {
           businessId: route.businessId,
           businessName: route.profile.businessName,
           timezone: route.profile.timezone,
+          agentName: route.profile.agentName,
+          agentVoice: route.profile.agentVoice,
         };
         // Return the direct Trade config pinned to this business. The shared backend (activityUrl/Token) is used for activity records.
         return {

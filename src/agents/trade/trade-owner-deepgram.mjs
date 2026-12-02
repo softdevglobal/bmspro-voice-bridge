@@ -3,6 +3,7 @@ import {WebSocketServer} from 'ws';
 import {DeepgramVoice} from '../../audio/providers/deepgram.mjs';
 import {validTools,authorized} from './trade-owner-voice.mjs';
 import {createRateBudget} from '../../security/bridge-boundaries.mjs';
+import {agentName, agentVoice, AGENT_VOICES} from './agent-identity.mjs';
 
 // Authenticated, short-lived, single-use browser audio sessions. No business
 // credentials or Deepgram keys reach the browser; tools still execute on Trade.
@@ -25,13 +26,15 @@ export function createOwnerDeepgram({secret,key,client,maxSessions=4,Voice=Deepg
       if(origin.origin!==payload.origin||!['https:','http:'].includes(origin.protocol)||
         (origin.protocol==='http:'&&!['localhost','127.0.0.1'].includes(origin.hostname))||
         typeof payload.session?.instructions!=='string'||payload.session.instructions.length>4000||!validTools(payload.session.tools)||
+        (payload.voice!==undefined&&!AGENT_VOICES.has(payload.voice))||
+        (payload.agentName!==undefined&&agentName(payload.agentName)!==payload.agentName)||
         typeof payload.safetyIdentifier!=='string'||!/^[a-f0-9]{64}$/.test(payload.safetyIdentifier))return fail(400);
       prune();if(identities.has(payload.safetyIdentifier))return fail(429);
       // A repeated Start replaces only this identity's unconsumed ticket.
       for(const [token,ticket] of tickets)if(ticket.identity===payload.safetyIdentifier)tickets.delete(token);
       if(tickets.size>=32||active.size>=maxSessions)return fail(429);
       const token=randomBytes(32).toString('hex');
-      tickets.set(token,{session:payload.session,identity:payload.safetyIdentifier,origin:payload.origin,expires:now()+30000});
+      tickets.set(token,{session:payload.session,voice:agentVoice(payload.voice),agentName:agentName(payload.agentName),identity:payload.safetyIdentifier,origin:payload.origin,expires:now()+30000});
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});
       res.end(JSON.stringify({token,expiresIn:30}));
     }catch{if(!res.headersSent)fail(400);}finally{clearTimeout(timer);}
@@ -44,11 +47,11 @@ export function createOwnerDeepgram({secret,key,client,maxSessions=4,Voice=Deepg
     try{wss.handleUpgrade(req,socket,head,ws=>{
       active.add(ws);identities.add(ticket.identity);
       ws.once('close',()=>{active.delete(ws);identities.delete(ticket.identity);});
-      try{connect(ws,ticket.session);}catch{ws.terminate();}
+      try{connect(ws,ticket.session,ticket.voice,ticket.agentName);}catch{ws.terminate();}
     });}catch{socket.destroy();}
   }
-  function connect(ws,session){
-    const voice=new Voice(client,{key,acknowledgeLookups:true,encoding:'linear16',sampleRate:24000});let closed=false,started=false,turn=0;
+  function connect(ws,session,selectedVoice,selectedName){
+    const voice=new Voice(client,{key,voice:selectedVoice,acknowledgeLookups:true,encoding:'linear16',sampleRate:24000});let closed=false,started=false,turn=0;
     const acceptAudio=createRateBudget({rate:96000,burst:192000,now});
     const acceptControl=createRateBudget({rate:10,burst:30,now});
     const toolNames=new Set(session.tools.map(tool=>tool.name));
@@ -88,7 +91,7 @@ export function createOwnerDeepgram({secret,key,client,maxSessions=4,Voice=Deepg
           voice.send({type:'response.item.create',item:e.item});
         }else if(e.type==='conversation.item.create'&&e.item?.role==='user'){
           const question=e.item.content?.[0]?.text;if(typeof question!=='string'||question.length>8000)throw new Error();voice.greeted=true;voice.enqueue(question,voice.epoch);
-        }else if(e.type==='response.create'&&!voice.greeted){voice.greeted=true;voice.greeting='Hey, it’s Sophie. What can I help you with today?';voice.input.push({role:'assistant',content:voice.greeting});void voice.speak(voice.greeting,voice.epoch).catch(()=>close());}
+        }else if(e.type==='response.create'&&!voice.greeted){voice.greeted=true;voice.greeting=`Hey, it’s ${selectedName}. What can I help you with today?`;voice.input.push({role:'assistant',content:voice.greeting});void voice.speak(voice.greeting,voice.epoch).catch(()=>close());}
         // Browser transcription configuration and response.create continuations
         // are intentionally ignored: Deepgram/Luna own those server settings.
       }catch{close();}
