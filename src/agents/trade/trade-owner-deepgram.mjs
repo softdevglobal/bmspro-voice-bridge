@@ -51,7 +51,8 @@ export function createOwnerDeepgram({secret,key,client,maxSessions=4,Voice=Deepg
     });}catch{socket.destroy();}
   }
   function connect(ws,session,selectedVoice,selectedName){
-    const voice=new Voice(client,{key,voice:selectedVoice,acknowledgeLookups:true,encoding:'linear16',sampleRate:24000});let closed=false,started=false,turn=0;
+    const voice=new Voice(client,{key,voice:selectedVoice,acknowledgeLookups:true,encoding:'linear16',sampleRate:24000,
+      transformReply:text=>selectedName==='Sophie'?text:text.replace(/\bSophie\b/g,selectedName)});let closed=false,started=false,turn=0;
     const acceptAudio=createRateBudget({rate:96000,burst:192000,now});
     const acceptControl=createRateBudget({rate:10,burst:30,now});
     const toolNames=new Set(session.tools.map(tool=>tool.name));
