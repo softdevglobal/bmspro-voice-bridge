@@ -162,6 +162,17 @@ const toolNames = new Set([
   'pause_email_automation',
   'get_open_complaints',
   'prepare_return_visit_policy',
+  // Emails → Sophie and Complaints tabs (Trade docs/owner-voice-sophie-email.md): two browser step tools drive the
+  // page; the rest run on Trade's owner MCP route. Anything that emails a customer or closes a case needs a yes.
+  'email_sophie_step',
+  'email_complaint_step',
+  'get_email_complaint',
+  'get_email_activity',
+  'email_quick_action',
+  'prepare_complaint_action',
+  'prepare_email_undo',
+  // Approving rules, saved replies, the return-visit rule and group answers (only with Trade's approvals switch).
+  'prepare_email_approval',
 ]);
 
 /** The tool list is valid only if every tool is a known function, with no repeats and none unknown. */
