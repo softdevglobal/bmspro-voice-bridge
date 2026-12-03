@@ -15,8 +15,8 @@ export function spokenText(text) {
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 export class DeepgramVoice extends EventEmitter {
-  constructor(client,{key,greeting,voice,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,Socket=WebSocket}) {
-    super();if(!((encoding==='mulaw'&&sampleRate===8000)||(encoding==='linear16'&&sampleRate===24000)))throw new Error('Unsupported audio format');this.acknowledgeLookups=acknowledgeLookups;this.encoding=encoding;this.sampleRate=sampleRate;this.client=client;this.key=key;this.Socket=Socket;this.greeting=greeting;this.voice=agentVoice(voice);this.callerSpeaking=false;
+  constructor(client,{key,greeting,voice,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,transformReply=text=>text,Socket=WebSocket}) {
+    super();if(!((encoding==='mulaw'&&sampleRate===8000)||(encoding==='linear16'&&sampleRate===24000)))throw new Error('Unsupported audio format');this.acknowledgeLookups=acknowledgeLookups;this.encoding=encoding;this.sampleRate=sampleRate;this.client=client;this.key=key;this.Socket=Socket;this.greeting=greeting;this.voice=agentVoice(voice);this.transformReply=transformReply;this.callerSpeaking=false;
     this.socket=new EventEmitter();this.socket.readyState=0;
     this.socket.platformSocket={bufferedAmount:0,terminate:()=>this.close()};
     this.input=[];this.parts=[];this.epoch=0;this.serial=Promise.resolve();this.pending=new Map();this.connections=new Set();this.started=Date.now();this.greeted=false;
@@ -100,7 +100,7 @@ export class DeepgramVoice extends EventEmitter {
         });
       }
       if(epoch!==this.epoch||this.closed)return;
-      if(!calls.length){if(response.output_text)await this.speak(response.output_text,epoch);return;}
+      if(!calls.length){if(response.output_text)await this.speak(this.transformReply(response.output_text),epoch);return;}
     }
     throw new Error('Tool step limit');
   }

@@ -53,6 +53,19 @@ test('each call uses its selected Aura voice without changing the next tenant',a
       ['aura-2-thalia-en','aura-2-luna-en','aura-2-arcas-en','aura-2-zeus-en','aura-2-asteria-en']);
   }finally{opened.forEach(voice=>voice.close());}
 });
+test('owner reply transform changes both the transcript and spoken text',async()=>{
+  const voice=new DeepgramVoice({responses:{create:async()=>({output:[],output_text:'Today Sophie handled seven calls.'})}},
+    {key:'fixture',Socket,transformReply:text=>text.replace(/\bSophie\b/g,'Lilly')});
+  const events=[];voice.on('event',event=>events.push(event));
+  try{
+    await once(voice.socket,'open');
+    voice.send({type:'session.start',session:{instructions:'You are Lilly',input:[],delegation:{responses:{instructions:'rules',tools:[]}}}});
+    await tick();voice.enqueue('Summarize calls',voice.epoch);await voice.serial;
+    assert.equal(events.find(event=>event.type==='session.output_transcript.delta')?.delta,'Today Lilly handled seven calls.');
+    const speak=voice.tts.sent.find(message=>typeof message==='string'&&message.includes('"Speak"'));
+    assert.equal(JSON.parse(speak).text,'Today Lilly handled seven calls.');
+  }finally{voice.close();}
+});
 test('barge-in closes old synthesis and discards its late audio',async()=>{
   const {voice,asr,events}=await setup();
   try{

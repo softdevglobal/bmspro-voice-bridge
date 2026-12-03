@@ -39,6 +39,7 @@ test('owner ticket carries only the selected tenant voice and name into the audi
   await new Promise(resolve=>setTimeout(resolve,10));
   const voice=Voice.instances.at(-1);
   assert.equal(voice.options.voice,'aura-2-arcas-en');
+  assert.equal(voice.options.transformReply('Today Sophie handled seven calls.'),'Today Maya handled seven calls.');
   assert.equal(voice.spoken,'Hey, it’s Maya. What can I help you with today?');
 });
 test('audio tickets are single-use and browser tools return through the existing continuation',async t=>{
