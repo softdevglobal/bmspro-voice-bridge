@@ -713,8 +713,8 @@ wss.on('connection', media => {
       const toolsUpdateId = `trade_tools_${callId}`;
       let toolsUpdateSent = false, setupFailed = false, callerSpokeBeforeTools = false, dateInstructions;
       const backendPrompt = () => renameAgent([
-        businessConfig.mode === 'trade' && !ownerNotificationCall ? CUSTOMER_ACCESS_RULE : '',
-        businessSession.backendInstructions ?? backendInstructions(businessConfig), END_CALL_BACKEND_RULE,
+        businessConfig.mode === 'trade' && !ownerNotificationCall ? renameAgent(CUSTOMER_ACCESS_RULE) : '',
+        renameAgent(businessSession.backendInstructions ?? backendInstructions(businessConfig)), END_CALL_BACKEND_RULE, callAgentName !== 'Sophie' ? `Tool results and older records may say Sophie; that means you. Always call yourself ${callAgentName}.` : '',
         customerOutbound ? CALLBACK_REQUEST_RULE : '',
         businessSession.turnInstructions || '', dateInstructions, dialog?.enforce ? DIALOG_INSTRUCTIONS : '',
       ].join(' '));
@@ -817,7 +817,7 @@ wss.on('connection', media => {
         : outbound
         ? `Say you are Sophie, the AI assistant from ${JSON.stringify(discoveredProfile?.businessName ?? businessConfig.businessName ?? 'the business they called')}. Say you are returning a missed call and ask if now is a good time. Listen for a callback request if they are busy. Do not leave private information on voicemail.`
         : greetFirst
-        ? `Greet the caller in English: "Hi, thanks for calling ${JSON.stringify(discoveredProfile.businessName)}. My name is Sophie, your AI receptionist. How can I help?" Then pause and listen. Pronounce Sophie as SOH-fee.`
+        ? `Greet the caller in English: "Hi, thanks for calling ${JSON.stringify(discoveredProfile.businessName)}. My name is Sophie, your AI receptionist. How can I help?" Then pause and listen.${callAgentName === 'Sophie' ? ' Pronounce Sophie as SOH-fee.' : ''}`
         : openingGreeting(businessConfig));
       
       // ---- Step 4: open the OpenAI Live (realtime voice) connection ----
@@ -834,10 +834,11 @@ wss.on('connection', media => {
           instructions: [
             greetFirst
               ? `You are the receptionist for ${JSON.stringify(discoveredProfile.businessName)}. Greet and listen while Trade connects. If a caller asks for a booking, business lookup or transfer before the tools are ready, acknowledge their request briefly and retain what they said. Wait for the tool-ready instruction before delegating. Never invent business details or claim an action succeeded without a verified result. ${clearVoiceGuide}`
-              : businessSession.voiceInstructions ?? voiceInstructions(businessConfig),
-            businessConfig.mode === 'trade' && !ownerNotificationCall ? CUSTOMER_ACCESS_RULE : '',
-            !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? phoneAccessInstructions(businessConfig.phoneCallerAccess) : '',
-            ownerNotificationCall ? 'Your name is Sophie. Use the supplied personal owner greeting. Do not introduce yourself as the AI receptionist or repeat the business name. If asked whether you are AI, answer honestly.' : 'Your name is Sophie. Identify yourself as Sophie, the AI assistant, in the opening greeting. For onboarding, you are Sophie from BMS Pro helping with business setup; do not ask the caller to choose an AI receptionist name.',
+              : renameAgent(businessSession.voiceInstructions ?? voiceInstructions(businessConfig)),
+            businessConfig.mode === 'trade' && !ownerNotificationCall ? renameAgent(CUSTOMER_ACCESS_RULE) : '',
+            !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? renameAgent(phoneAccessInstructions(businessConfig.phoneCallerAccess)) : '',
+            renameAgent(ownerNotificationCall ? 'Your name is Sophie. Use the supplied personal owner greeting. Do not introduce yourself as the AI receptionist or repeat the business name. If asked whether you are AI, answer honestly.' : 'Your name is Sophie. Identify yourself as Sophie, the AI assistant, in the opening greeting. For onboarding, you are Sophie from BMS Pro helping with business setup; do not ask the caller to choose an AI receptionist name.'),
+            callAgentName !== 'Sophie' ? `Tool results and older records may say Sophie; that means you. Always call yourself ${callAgentName}.` : '',
             outbound && !invoiceCall ? 'Ask if now is a good time. If they decline without asking for a callback, thank them and end the call. Keep customer information private on voicemail or with the wrong person.' : '',
             customerOutbound ? CALLBACK_REQUEST_RULE : '',
             customerOutbound ? 'If the verified customer clearly asks this business to stop calling them, call record_customer_do_not_call once. Do not use it for a request to call later. Confirm their request in a brief reply; if recording fails, say you could not save it and tell them the business will be notified. This records a business-specific opt-out.' : '',
