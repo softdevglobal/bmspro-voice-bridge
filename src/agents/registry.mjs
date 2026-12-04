@@ -5,12 +5,14 @@ import {openOnboardingSession} from './onboarding/onboarding-tools.mjs';
 import {openTradeSession, tradeOpeningQuestion} from './trade/trade-tools.mjs';
 import {openPinkSession} from './pink/pink-tools.mjs';
 import {agentName} from './trade/agent-identity.mjs';
+import {openTradeSalesSession} from './sales/trade/tools.mjs';
 
 // Modes come from tenant-routing.mjs. Black uses 'receptionist'.
-export const AGENT_MODES = Object.freeze(['receptionist', 'trade', 'pink', 'onboarding']);
+export const AGENT_MODES = Object.freeze(['receptionist', 'trade', 'pink', 'onboarding', 'sales-trade']);
 
 /** Open the backend session for this call's mode. Unknown modes fall back to Black, as before. */
 export function openAgentSession(config, timing) {
+  if (config.mode === 'sales-trade') return openTradeSalesSession(config);
   if (config.mode === 'onboarding') return openOnboardingSession(config);
   if (config.mode === 'trade') return openTradeSession(config, timing);
   if (config.mode === 'pink') return openPinkSession(config, timing);
@@ -24,6 +26,8 @@ const speak = (sentence, name='Sophie') =>
 
 /** The fixed opening line Sophie must say for this mode. */
 export function openingGreeting(config) {
+  if (config.mode === 'sales-trade')
+    return speak(`Hi, this is Sophie, the AI sales assistant from BMS Pro Trade. May I speak with ${config.contactName || 'the intended contact'}?`);
   if (config.mode === 'onboarding')
     return speak(
       'Hi, thanks for calling BMS Pro. My name is Sophie, your AI assistant. Shall we get your business set up?',

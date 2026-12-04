@@ -16,11 +16,12 @@ test('legacy routing remains available when direct Trade is not configured', asy
   }
 });
 
-async function fixture({extraTools = false, invalidProfile = false, actions = false, jobs = false} = {}) {
+async function fixture({extraTools = false, invalidProfile = false, actions = false, jobs = false, knowledge = false} = {}) {
   const calls = [], bindings = [];
   let businessId = 'business-a';
   const names = [...TRADE_READ_TOOLS, ...(actions ? ['find_customer', 'get_available_slots', 'register_customer', 'create_inspection_request'] : extraTools ? ['get_available_slots', 'create_inspection_request'] : []),
-    ...(jobs ? ['find_job', 'create_job_booking', 'reschedule_job', 'cancel_job'] : [])];
+    ...(jobs ? ['find_job', 'create_job_booking', 'reschedule_job', 'cancel_job'] : []),
+    ...(knowledge ? ['search_business_knowledge'] : [])];
   const schema = name => ['reschedule_job', 'cancel_job'].includes(name)
     ? {type: 'object', properties: {requestKey: {type: 'string'}, jobCode: {type: 'string'}, email: {type: 'string'}, phone: {type: 'string'}}, required: ['requestKey', 'jobCode', 'email', 'phone']}
     : {type: 'object', properties: {requestKey: {type: 'string'}}, required: ['requestKey']};
@@ -37,7 +38,10 @@ async function fixture({extraTools = false, invalidProfile = false, actions = fa
       calls.push({name, args});
       let value;
       if (name === 'get_business_profile') value = {brand: invalidProfile ? 'black' : 'trade', did: '0359111403', businessId, businessName: 'Trade A', timezone: 'Australia/Melbourne'};
-      else if (name === 'list_services') value = [{id: 'service-a', name: 'Inspection'}];
+      else if (name === 'list_services') value = knowledge
+        ? [{id: 'service-a', name: 'Electrical fault finding', description: 'Investigate flickering lights and faulty switches', tasks: ['Inspect wiring']}]
+        : [{id: 'service-a', name: 'Inspection'}];
+      else if (knowledge && name === 'search_business_knowledge') value = {status: 'FOUND', passages: [{title: 'Electrical faults', text: 'For flickering lights, suggest electrical fault finding.'}]};
       else if (actions && name === 'find_customer') value = {status: 'NOT_FOUND', message: 'No match'};
       else if (actions && name === 'get_available_slots') value = {brand: 'trade', ...args, unavailable: []};
       else if (actions && name === 'register_customer') value = {status: 'CREATED', customerId: 'customer-a'};
@@ -162,6 +166,22 @@ test('services are read at startup so Sophie can answer at once, and the ids are
     assert.equal((await session.call('create_job_booking', {customerConfirmed: true})).status, 'PENDING_REVIEW');
     assert.equal(f.calls.filter(call => call.name === 'list_services').length, 1);
     assert.equal(f.calls.find(call => call.name === 'create_job_booking').args.customer.email, 'test@example.test');
+  } finally { await session?.close(); await f.close(); }
+});
+
+test('problem matching keeps AI Knowledge and live service details together', async () => {
+  const f = await fixture({knowledge: true}); let session;
+  try {
+    session = await openTradeSession(f.config);
+    assert.match(session.voiceInstructions, /call search_business_knowledge/);
+    assert.match(session.voiceInstructions, /active service list/);
+    assert.match(session.backendInstructions, /Investigate flickering lights and faulty switches/);
+    assert.match(session.backendInstructions, /Inspect wiring/);
+    assert.match(session.voiceSteer.join(' '), /Electrical fault finding/);
+    assert.ok(session.tools.some(tool => tool.name === 'search_business_knowledge'));
+    assert.deepEqual(await session.call('search_business_knowledge', {question: 'Which service helps with flickering lights?'}),
+      {status: 'FOUND', passages: [{title: 'Electrical faults', text: 'For flickering lights, suggest electrical fault finding.'}]});
+    assert.ok(f.bindings.every(binding => binding === 'business-a'));
   } finally { await session?.close(); await f.close(); }
 });
 
