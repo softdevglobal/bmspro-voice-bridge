@@ -19,6 +19,7 @@ import {createLiveListen} from '../agents/trade/trade-live-listen.mjs';
 import {loadLiveJoin} from '../agents/trade/trade-live-join.mjs';
 import {loadOwnerHandoff, ownerHandoffReadiness, redirectToOwner} from '../agents/trade/trade-owner-handoff.mjs';
 import {createSophieCallback} from '../agents/trade/trade-sophie-callback.mjs';
+import {createTradeSalesOutbound} from '../agents/sales/trade/outbound.mjs';
 import {sendLiveContext} from '../agents/live-context.mjs';
 import {ownerInspectionNotificationInstructions,ownerPhoneGreeting} from '../agents/trade/trade-owner-notification.mjs';
 import {ownerInspectionDetailsTool} from '../agents/trade/trade-owner-inspection-details.mjs';
@@ -144,6 +145,8 @@ const sophieCallback = createSophieCallback({
   resolveRoute: did => resolveConfigForDid(did, tenantRoutes),
   hasCapacity: () => !shuttingDown && activeCalls.size < maxCalls,
 });
+const salesOutbound = createTradeSalesOutbound({env:process.env,backendUrl:tenantRoutes.config.url,
+  hasCapacity:()=>!shuttingDown&&activeCalls.size<maxCalls});
 const ownerVoice = process.env.BMSPRO_OWNER_VOICE_ENABLED === 'true' && tenantRoutes.directTrade
   ? createOwnerVoiceHandler({
       authorizeControl,
@@ -163,6 +166,8 @@ const liveListen = process.env.BMSPRO_LIVE_LISTEN_ENABLED === 'true' && tenantRo
       joinConfig: loadLiveJoin(), resolveRoute: did => resolveConfigForDid(did, tenantRoutes),
     }) : null;
 const server = http.createServer((req, res) => {
+  if(req.url==='/sophie-sales-call'&&salesOutbound&&!shuttingDown){void salesOutbound.handle(req,res);return;}
+  if(req.url?.startsWith('/sophie-sales-call/status?')&&salesOutbound&&!shuttingDown){salesOutbound.status(req,res);return;}
   if (req.url === '/sophie-callback' && sophieCallback && !shuttingDown) {
     void sophieCallback.handle(req, res);
     return;
@@ -267,6 +272,7 @@ wss.on('connection', media => {
 
   // ---- Telemetry: POST call events to the backend. Failures are ignored so calls never break. ----
   const reportActivity = (eventType, values = {}) => {
+    if (activityConfig?.mode === 'sales-trade') return;
     if (!activityConfig?.url || !activityConfig?.token) return;
     try {
       const url = new URL(activityConfig.activityUrl || activityConfig.url);
@@ -390,7 +396,9 @@ wss.on('connection', media => {
     outputQueueGuard=createOutputQueueGuard({deepgram});
     log(`Connecting speech provider: ${deepgram ? 'deepgram-au' : 'gpt-live'}.`);
     live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, voice:selectedVoice, acknowledgeLookups:true,
-        greeting: (!outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? OWNER_INBOUND_GREETING
+        greeting: (outbound?.purpose === 'sales_trade'
+          ? `Hi, this is Sophie, the AI sales assistant from BMS Pro Trade. May I speak with ${outbound.contactName || 'the intended contact'}?`
+          : !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? OWNER_INBOUND_GREETING
           : outbound?.purpose === 'owner_notification'
           ? ownerPhoneGreeting(outbound.customerName)
           : outbound?.purpose === 'owner_requested'
@@ -655,13 +663,13 @@ wss.on('connection', media => {
  // ---- Step 1: work out which business/mode this phone number belongs to ----
       const variables = event.channel_variables;
       const callbackToken = variables?.BMS_CALLBACK_TOKEN ?? variables?._BMS_CALLBACK_TOKEN ?? variables?.__BMS_CALLBACK_TOKEN;
-      outbound = callbackToken ? sophieCallback?.take(callbackToken) : undefined;
+      outbound = callbackToken ? sophieCallback?.take(callbackToken) ?? salesOutbound?.take(callbackToken) : undefined;
       const invoiceCall = outbound?.purpose === 'overdue_invoice';
       const ownerCall=outbound?.purpose==='owner_requested';
       const ownerNotificationCall=outbound?.purpose==='owner_notification';
       const quotationCall=outbound?.purpose==='quotation_followup';
       const focusedOutbound=invoiceCall||ownerCall||ownerNotificationCall||quotationCall;
-      const customerOutbound=!!outbound&&!ownerNotificationCall&&!quotationCall;
+      const customerOutbound=!!outbound&&!ownerNotificationCall&&!quotationCall&&outbound.purpose!=='sales_trade';
       if (outbound) callRecord.callback(outbound.attemptId,ownerCall||ownerNotificationCall,quotationCall);
       if (callbackToken && !outbound) return finish('invalid callback media token');
       try { businessConfig = outbound?.route ?? await resolveMediaStartRoute(event, tenantRoutes); }
@@ -684,7 +692,8 @@ wss.on('connection', media => {
       activityConfig = businessConfig;
       // Optional: the dialplan may pass the caller's number as BMS_CALLER_ID.
       activeCallerNumber = outbound?.number ?? variables?.BMS_CALLER_ID ?? variables?.__BMS_CALLER_ID ?? null;
-      businessConfig = {...businessConfig, callerNumber: activeCallerNumber};
+      businessConfig = {...businessConfig, callerNumber: activeCallerNumber,
+        ...(outbound?.purpose==='sales_trade'?{leadId:outbound.leadId,contactName:outbound.contactName}:{} )};
       if (!outbound && businessConfig.mode === 'trade') {
         businessConfig.phoneCallerAccess = await recognizePhoneCaller(businessConfig, activeCallerNumber);
         if (closing) return;
@@ -778,7 +787,7 @@ wss.on('connection', media => {
           businessSession.voiceInstructions = businessSession.voiceInstructions.replace(' or transfer actions', '') + handoffInstructions;
           businessSession.backendInstructions += handoffInstructions;
         }
-        if (dialogMode !== 'off') dialog = createDialogManager({mode: businessConfig.mode, enforce: dialogMode === 'on', log});
+        if (dialogMode !== 'off' && businessConfig.mode !== 'sales-trade') dialog = createDialogManager({mode: businessConfig.mode, enforce: dialogMode === 'on', log});
         transcript?.metadata({did: businessConfig.did, mode: businessConfig.mode,
           businessName: businessConfig.businessName || businessConfig.workshop, businessId: businessConfig.businessId || businessSession.profile?.businessId});
         if (businessConfig && activityConfig) {
@@ -810,7 +819,9 @@ wss.on('connection', media => {
       }
 
          // ---- Step 3: pick the fixed Sophie greeting for this mode ---- 
-      const greeting = renameAgent(focusedOutbound
+      const greeting = renameAgent(outbound?.purpose==='sales_trade'
+        ? businessSession.greeting
+        : focusedOutbound
         ? ownerNotificationCall ? `Say exactly: ${ownerPhoneGreeting(outbound.customerName)} Then listen. Keep the reason private until they confirm they can speak.` : ownerCall ? `Say this greeting, then listen: ${ownerRequestedCallGreeting(outbound,discoveredProfile?.businessName || businessConfig.businessName)}` : 'Introduce yourself and ask to speak with the intended contact. Keep the reason for the call private until they confirm.'
         : isOwnerCandidate(businessConfig.phoneCallerAccess)
         ? `Say this greeting exactly, then listen: ${OWNER_INBOUND_GREETING}`
