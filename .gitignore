@@ -10,8 +10,9 @@ node_modules/
 *service-account*.json
 *serviceAccount*.json
 
-# Caller data, recordings and runtime logs
+# Caller data, recordings, call receipts and runtime logs
 transcripts/
+state/
 *.wav
 *.mp3
 *.pcm
