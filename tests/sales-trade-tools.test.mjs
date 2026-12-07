@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import test from 'node:test';
+import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
+import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {openTradeSalesSession, SALES_TRADE_TOOLS} from '../src/agents/sales/trade/tools.mjs';
+
+const leadId='b'.repeat(64);
+const phone='+61412345678';
+const token='sst1.test-scope-token';
+
+/** A stand-in for Command Center's /ai/mcp/sales/trade endpoint. */
+async function salesMcp(t,{withKnowledge}){
+  const seen={authorization:[],calls:[]};
+  const server=http.createServer(async(req,res)=>{
+    // Like Command Center: stateless POST only, so no long-lived GET stream.
+    if(req.method!=='POST'){res.writeHead(405,{Allow:'POST'}).end();return;}
+    seen.authorization.push(req.headers.authorization);
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):undefined;
+    const mcp=new McpServer({name:'sales-test',version:'1.0.0'});
+    const reply=value=>async()=>({content:[{type:'text',text:JSON.stringify(value)}]});
+    const names=[...SALES_TRADE_TOOLS,...(withKnowledge?['search_sales_knowledge']:[])];
+    for(const name of names){
+      const result=name==='get_lead_context'?{status:'OK',lead:{id:leadId,product:'trade',phone,timezone:'Australia/Sydney'}}
+        :name==='search_sales_knowledge'?{status:'FOUND',passages:[{title:'Plans',text:'Approved plan text.'}]}:{status:'OK'};
+      mcp.registerTool(name,{description:`${name} test tool`},async(...args)=>{seen.calls.push(name);return reply(result)(...args);});
+    }
+    const transport=new StreamableHTTPServerTransport({enableJsonResponse:true});
+    res.once('close',()=>{void transport.close();void mcp.close();});
+    await mcp.connect(transport);
+    await transport.handleRequest(req,res,body);
+  });
+  server.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  return {url:`http://127.0.0.1:${server.address().port}/api/ai/mcp/sales/trade/`,seen};
+}
+
+const config=url=>({mode:'sales-trade',url,token,callerNumber:phone,leadId,contactName:'Test Contact'});
+
+test('a sales call uses approved sales knowledge when Command Center offers it',async t=>{
+  const {url,seen}=await salesMcp(t,{withKnowledge:true});
+  const session=await openTradeSalesSession(config(url));
+  t.after(()=>session.close());
+  assert.ok(session.tools.some(tool=>tool.name==='search_sales_knowledge'));
+  assert.match(session.voiceInstructions,/answer only from the passages/);
+  assert.doesNotMatch(session.voiceInstructions,/No approved sales knowledge/);
+  assert.equal((await session.call('search_sales_knowledge',{question:'How much is the starter plan?'})).status,'FOUND');
+  assert.ok(seen.calls.includes('search_sales_knowledge'));
+  assert.ok(seen.authorization.every(value=>value===`Bearer ${token}`));
+});
+
+test('without the knowledge tool the call still works and quotes no prices',async t=>{
+  const {url}=await salesMcp(t,{withKnowledge:false});
+  const session=await openTradeSalesSession(config(url));
+  t.after(()=>session.close());
+  assert.deepEqual(session.tools.map(tool=>tool.name),[...SALES_TRADE_TOOLS]);
+  assert.match(session.voiceInstructions,/No approved sales knowledge/);
+  assert.equal((await session.call('search_sales_knowledge',{question:'Price?'})).status,'REJECTED');
+});
