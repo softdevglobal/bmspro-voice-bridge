@@ -3,7 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import {openTradeSalesSession, SALES_TRADE_TOOLS} from '../src/agents/sales/trade/tools.mjs';
+import {createSalesOutcomeGuard, OUTCOME_RULE, openTradeSalesSession, SALES_TRADE_TOOLS} from '../src/agents/sales/trade/tools.mjs';
 
 const leadId='b'.repeat(64);
 const phone='+61412345678';
@@ -57,4 +57,40 @@ test('without the knowledge tool the call still works and quotes no prices',asyn
   assert.deepEqual(session.tools.map(tool=>tool.name),[...SALES_TRADE_TOOLS]);
   assert.match(session.voiceInstructions,/No approved sales knowledge/);
   assert.equal((await session.call('search_sales_knowledge',{question:'Price?'})).status,'REJECTED');
+});
+
+test('the Sales Agent is told to save the call result before it says goodbye, on any approved call',async t=>{
+  const {url}=await salesMcp(t,{withKnowledge:false});
+  const session=await openTradeSalesSession(config(url));
+  t.after(()=>session.close());
+  for(const text of [session.voiceInstructions,session.backendInstructions]){
+    assert.ok(text.includes(OUTCOME_RULE));
+    assert.match(text,/approved sales call/);
+    assert.doesNotMatch(text,/test call/);
+  }
+});
+
+test('a Sales call is not ended before its result is saved, and a second end_call always goes through',()=>{
+  const guard=createSalesOutcomeGuard();
+  guard.record('save_qualification',{status:'CONFIRMED'});
+  guard.record('record_call_outcome',{status:'REJECTED'});
+  assert.equal(guard.saved,false);
+  const reminder=guard.endCall();
+  assert.equal(reminder.status,'REJECTED');
+  assert.equal(reminder.code,'OUTCOME_NOT_SAVED');
+  assert.match(reminder.message,/record_call_outcome/);
+  assert.equal(guard.endCall(),null,'never holds the call twice');
+  assert.equal(guard.saved,false);
+});
+
+test('a saved result, an earlier saved result or a confirmed opt-out lets the call end at once',()=>{
+  for(const [name,status] of [['record_call_outcome','CONFIRMED'],['record_call_outcome','ALREADY_RECORDED'],['suppress_contact','CONFIRMED']]){
+    const guard=createSalesOutcomeGuard();
+    guard.record(name,{status});
+    assert.equal(guard.saved,true,`${name} ${status}`);
+    assert.equal(guard.endCall(),null,`${name} ${status}`);
+  }
+  const failedOptOut=createSalesOutcomeGuard();
+  failedOptOut.record('suppress_contact',{status:'UNAVAILABLE'});
+  assert.equal(failedOptOut.endCall().code,'OUTCOME_NOT_SAVED');
 });

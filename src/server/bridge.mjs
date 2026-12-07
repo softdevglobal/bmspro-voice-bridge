@@ -20,6 +20,7 @@ import {loadLiveJoin} from '../agents/trade/trade-live-join.mjs';
 import {loadOwnerHandoff, ownerHandoffReadiness, redirectToOwner} from '../agents/trade/trade-owner-handoff.mjs';
 import {createSophieCallback} from '../agents/trade/trade-sophie-callback.mjs';
 import {createTradeSalesOutbound} from '../agents/sales/trade/outbound.mjs';
+import {createSalesOutcomeGuard} from '../agents/sales/trade/tools.mjs';
 import {sendLiveContext} from '../agents/live-context.mjs';
 import {ownerInspectionNotificationInstructions,ownerPhoneGreeting} from '../agents/trade/trade-owner-notification.mjs';
 import {ownerInspectionDetailsTool} from '../agents/trade/trade-owner-inspection-details.mjs';
@@ -252,6 +253,7 @@ wss.on('connection', media => {
   let lastSpeechPlaybackAt = -Infinity, leadSent = false;
   const bargeIn = createBargeInDetector();
   const hangup = createHangupController();
+  const salesOutcome = createSalesOutcomeGuard(); // Sales calls: save the result before Sophie hangs up
   // Caller started a new turn: drop Sophie's queued (now stale) audio so she
   // stops straight away, like a person would. Asterisk's small playback lead is
   // flushed too and rebuilt before her next words.
@@ -375,6 +377,7 @@ wss.on('connection', media => {
       const state = dialog.snapshot();
       log(`Dialog final: step=${state.step} completed=${state.completed.join(',') || 'none'} toolCalls=${state.toolCalls}`);
     }
+    if (businessConfig?.mode === 'sales-trade') log(`Sales result saved: ${salesOutcome.saved ? 'yes' : 'no'}`);
     if (hangupMedia && media.readyState === 1) { command('HANGUP'); media.close(); }
     if (live?.socket.readyState === 1 && ready) {
       live.send({type: 'session.close'});
@@ -466,7 +469,12 @@ wss.on('connection', media => {
         const args = JSON.parse(item.arguments);
         // Dialog manager: block a write whose earlier steps are not done yet.
         const blocked = endCall || scheduleCallback ? null : dialog?.check(item.name) ?? null;
-        if (endCall) {
+        const salesReminder = endCall && businessConfig?.mode === 'sales-trade' ? salesOutcome.endCall() : null;
+        if (salesReminder) {
+          // A Sales call saves its result first; the next end_call always goes through.
+          result = salesReminder;
+          log('End call: held once until the Sales result is saved.');
+        } else if (endCall) {
           // Handled by the bridge: hang up once Sophie's goodbye has played (see the audio pump).
           result = hangup.request(performance.now());
           log('End call: requested by Sophie; hanging up after her goodbye.');
@@ -555,6 +563,7 @@ wss.on('connection', media => {
       }
       // Dialog manager: update progress, then add the current step and next hint for the AI.
       if (allowed && !endCall && !scheduleCallback) dialog?.record(item.name, result);
+      if (allowed && businessConfig?.mode === 'sales-trade') salesOutcome.record(item.name, result);
       const resultText = JSON.stringify(dialog ? dialog.annotate(result) : result);
       const rejectionCodes = new Map([
         ["Black's safe AI booking contract is not deployed. Transfer to staff.", 'BLACK_AI_BOOKING_CONTRACT_NOT_READY'],
