@@ -4,6 +4,7 @@ import OpenAI from 'openai'; // open ai SDK client
 import { LiveWS } from 'openai/resources/live/ws'; // OpenAI Live (realtime voice) WebSocket wrapper
 import { WebSocket, WebSocketServer } from 'ws'; // WebSocket client (shadow ASR) and server (Asterisk)
 import {voiceInstructions, backendInstructions} from '../agents/black/business-tools.mjs'; // default Black prompts
+import {salesGreeting} from '../agents/sales/trade/greeting.mjs';
 import {openAgentSession, openingGreeting} from '../agents/registry.mjs'; // mode -> agent session (Black, Trade, Pink, onboarding) and greeting
 import {createDialogManager, dialogModeFromEnv, DIALOG_INSTRUCTIONS} from '../dialog/dialog-manager.mjs'; // per-call conversation steps and write gates
 import {loadTenantRoutes, resolveConfigForDid, resolveMediaStartRoute} from '../routing/tenant-routing.mjs'; // dialled number (DID) business routing
@@ -400,7 +401,7 @@ wss.on('connection', media => {
     log(`Connecting speech provider: ${deepgram ? 'deepgram-au' : 'gpt-live'}.`);
     live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, voice:selectedVoice, acknowledgeLookups:true,
         greeting: (outbound?.purpose === 'sales_trade'
-          ? `Hi, this is Sophie, the AI sales assistant from BMS Pro Trade. May I speak with ${outbound.contactName || 'the intended contact'}?`
+          ? salesGreeting({contactName: outbound.contactName, callType: outbound.callType})
           : !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? OWNER_INBOUND_GREETING
           : outbound?.purpose === 'owner_notification'
           ? ownerPhoneGreeting(outbound.customerName)
@@ -702,7 +703,7 @@ wss.on('connection', media => {
       // Optional: the dialplan may pass the caller's number as BMS_CALLER_ID.
       activeCallerNumber = outbound?.number ?? variables?.BMS_CALLER_ID ?? variables?.__BMS_CALLER_ID ?? null;
       businessConfig = {...businessConfig, callerNumber: activeCallerNumber,
-        ...(outbound?.purpose==='sales_trade'?{leadId:outbound.leadId,contactName:outbound.contactName}:{} )};
+        ...(outbound?.purpose==='sales_trade'?{leadId:outbound.leadId,contactName:outbound.contactName,callType:outbound.callType}:{} )};
       if (!outbound && businessConfig.mode === 'trade') {
         businessConfig.phoneCallerAccess = await recognizePhoneCaller(businessConfig, activeCallerNumber);
         if (closing) return;
