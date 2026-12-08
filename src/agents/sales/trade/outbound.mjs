@@ -18,7 +18,8 @@ const numberHash = (key, number) => createHmac('sha256', key).update(number).dig
 export function createSalesReceipts({file, now = Date.now}) {
   const path = resolve(file);
   const receipts = new Map();
-  const live = receipt => receipt && now() - receipt.at <= RECEIPT_TTL_MS ? receipt : undefined;
+  // Completed media timing remains available for the recording history for 90 days.
+  const live = receipt => receipt && now() - receipt.at <= (receipt.endedAt ? 90 * RECEIPT_TTL_MS : RECEIPT_TTL_MS) ? receipt : undefined;
   const save = () => {
     try {
       for (const [id, receipt] of receipts) if (!live(receipt)) receipts.delete(id);
@@ -93,13 +94,21 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
   const authorised = req => { const actual = Buffer.from(req.headers.authorization || ''); return actual.length === expected.length && timingSafeEqual(actual, expected); };
   return {
     take(token) { const entry = media.get(token); media.delete(token); return entry; },
+    mediaStarted(id, callId) {
+      const receipt = receipts.get(id);
+      if (receipt?.callId === callId) receipts.set(id, {...receipt, callerId, dialPrefix:prefix, answeredAt:now()});
+    },
+    mediaEnded(id, callId) {
+      const receipt = receipts.get(id);
+      if (receipt?.callId === callId && receipt.answeredAt) receipts.set(id, {...receipt, endedAt:now()});
+    },
     status(req, res) {
       if (req.method !== 'GET') return send(res, 405, {});
       if (!authorised(req)) return send(res, 401, {});
       const id = new URL(req.url, 'http://localhost').searchParams.get('id');
       if (!ID.test(id || '')) return send(res, 400, {});
       const receipt = receipts.get(id);
-      return receipt ? send(res, 200, {id, status:receipt.status, code:receipt.code ?? null}) : send(res, 404, {status:'NOT_FOUND'});
+      return receipt ? send(res, 200, {id, status:receipt.status, code:receipt.code ?? null, ...(receipt.endedAt ? {recordingContext:{leadId:receipt.leadId, callId:receipt.callId, numberHash:receipt.numberHash, callerId:receipt.callerId, dialPrefix:receipt.dialPrefix, answeredAt:receipt.answeredAt, endedAt:receipt.endedAt}} : {})}) : send(res, 404, {status:'NOT_FOUND'});
     },
     async handle(req, res) {
       if (req.method !== 'POST') return send(res, 405, {});
@@ -137,7 +146,7 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
         return {status, code};
       })().catch(() => ({status:'UNKNOWN', code:'SALES_DIAL_UNVERIFIED'})).then(result => {
         // Kept in memory even if the file cannot be written; the dial's answer still goes back to the worker.
-        receipts.set(body.id, {...receipt, status:result.status, code:result.code ?? null});
+        receipts.set(body.id, {...receipt, ...receipts.get(body.id), status:result.status, code:result.code ?? null});
         return result;
       }).finally(() => { dialing = false; inflight.delete(body.id); });
       inflight.set(body.id, attempt);

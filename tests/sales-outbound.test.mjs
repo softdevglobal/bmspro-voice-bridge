@@ -109,3 +109,23 @@ test('receipts expire after a day, and no dial is placed when its receipt cannot
   assert.equal(dials,0);
   assert.equal((await broken.status(input.id)).code,404);
 });
+
+
+test('recording timing is bound to a Sales call and survives restart beyond one day', async t => {
+  const file=receiptsPath(); let clock=100000;
+  const first=await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=> 'ANSWERED'});
+  await first.send(input);
+  // Access the same service through a separate instance to simulate recorded call lifecycle.
+  const service=createTradeSalesOutbound({env,backendUrl:'https://example.com/api',hasCapacity:()=>true,receiptsFile:file,now:()=>clock});
+  service.mediaStarted(input.id,'wrong-call');
+  assert.equal(JSON.parse(readFileSync(file,'utf8')).receipts[input.id].answeredAt,undefined);
+  service.mediaStarted(input.id,input.callId); clock+=20000;
+  service.mediaEnded(input.id,input.callId);
+  clock+=25*60*60_000;
+  const later=await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=>{throw new Error('must not redial');}});
+  const status=await later.status(input.id);
+  assert.equal(status.body.recordingContext.callId,input.callId);
+  assert.equal(status.body.recordingContext.answeredAt,100000);
+  assert.equal(status.body.recordingContext.endedAt,120000);
+  assert.equal(JSON.stringify(status.body).includes(input.number),false);
+});
