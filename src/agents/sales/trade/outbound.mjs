@@ -2,6 +2,7 @@ import {createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {originate} from '../../trade/trade-sophie-callback.mjs';
+import {knownSalesCallType} from './greeting.mjs';
 
 const RECEIPT_TTL_MS = 24 * 60 * 60_000;
 const ID = /^[a-f0-9]{64}$/;
@@ -126,7 +127,9 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
       const attempt = (async () => {
         const token = randomBytes(24).toString('hex');
         media.set(token, {purpose:'sales_trade', route:{mode:'sales-trade', url:url.toString(), token:body.scopeToken, did:callerId}, number:body.number,
-          leadId:body.leadId, callId:body.callId, attemptId:body.id, contactName:body.contactName});
+          leadId:body.leadId, callId:body.callId, attemptId:body.id, contactName:body.contactName,
+          // Optional and never trusted as free text: only a known call type is kept, anything else means the standard greeting.
+          callType:knownSalesCallType(body.callType)});
         setTimeout(() => media.delete(token), 45_000).unref();
         let code;
         const status = await dial({username, secret:amiSecret, number:body.number.slice(1), did:callerId, token, prefix, report:value => { code = value; }});

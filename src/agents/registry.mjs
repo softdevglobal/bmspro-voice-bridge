@@ -6,6 +6,7 @@ import {openTradeSession, tradeOpeningQuestion} from './trade/trade-tools.mjs';
 import {openPinkSession} from './pink/pink-tools.mjs';
 import {agentName} from './trade/agent-identity.mjs';
 import {openTradeSalesSession} from './sales/trade/tools.mjs';
+import {salesGreeting} from './sales/trade/greeting.mjs';
 
 // Modes come from tenant-routing.mjs. Black uses 'receptionist'.
 export const AGENT_MODES = Object.freeze(['receptionist', 'trade', 'pink', 'onboarding', 'sales-trade']);
@@ -27,7 +28,7 @@ const speak = (sentence, name='Sophie') =>
 /** The fixed opening line Sophie must say for this mode. */
 export function openingGreeting(config) {
   if (config.mode === 'sales-trade')
-    return speak(`Hi, this is Sophie, the AI sales assistant from BMS Pro Trade. May I speak with ${config.contactName || 'the intended contact'}?`);
+    return speak(salesGreeting({contactName: config.contactName, callType: config.callType}));
   if (config.mode === 'onboarding')
     return speak(
       'Hi, thanks for calling BMS Pro. My name is Sophie, your AI assistant. Shall we get your business set up?',
