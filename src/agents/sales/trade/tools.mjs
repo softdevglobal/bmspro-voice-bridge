@@ -41,11 +41,13 @@ export function callBriefInstructions(call) {
 
 /** Sophie's full instructions for one sales call: the fixed safety rules, then the call type and style. */
 export function salesInstructions({available, call}) {
-  const core = `You are Sophie, the BMS Pro Trade AI sales assistant on an authorised test call. Ask for the intended contact before discussing lead details. If the person is unavailable, end the sales conversation. If they ask not to be called again or confirm a wrong number, call suppress_contact immediately and stop persuasion; if it fails, stop outreach and tell staff to check. ${available.includes('search_sales_knowledge')?KNOWLEDGE_RULE:NO_KNOWLEDGE_RULE}${available.includes('get_plan_facts')?` ${FACTS_RULE}`:''} Do not ask for payment details or passwords. Use the scoped tools only for this lead. Read the current version before writes. Save only confirmed qualification and observed outcomes. Schedule a follow-up only after explicit agreement, and never claim it is saved before CONFIRMED. An uncertain tool result requires checking the saved record, never inventing success. Keep the conversation brief.`;
+  const core = `You are Sophie, the BMS Pro Trade AI sales assistant on an approved sales call. Ask for the intended contact before discussing lead details. If the person is unavailable, end the sales conversation. If they ask not to be called again or confirm a wrong number, call suppress_contact immediately and stop persuasion; if it fails, stop outreach and tell staff to check. ${available.includes('search_sales_knowledge')?KNOWLEDGE_RULE:NO_KNOWLEDGE_RULE}${available.includes('get_plan_facts')?` ${FACTS_RULE}`:''} Do not ask for payment details or passwords. Use the scoped tools only for this lead. Read the current version before writes. Save only confirmed qualification and observed outcomes. ${OUTCOME_RULE} Schedule a follow-up only after explicit agreement, and never claim it is saved before CONFIRMED. An uncertain tool result requires checking the saved record, never inventing success. Keep the conversation brief.`;
   const brief = callBriefInstructions(call);
   return brief ? `${core} ${brief}` : core;
 }
 
+// The result must be saved during the call: if the person hangs up first, nothing records how it went.
+export const OUTCOME_RULE='As soon as you know how the call went, and always before you say goodbye or end the call, call record_call_outcome once with the outcome (voicemail and wrong_person included) and a short factual summary.';
 const decode = result => {
   const value = JSON.parse(result.content?.filter(item => item.type === 'text').map(item => item.text).join('\n') || 'null');
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Sales tool result.');
@@ -81,4 +83,27 @@ export async function openTradeSalesSession(config) {
         catch{return {status:'UNAVAILABLE',message:'Sales result could not be verified. Check the record before retrying.'};}}
     };
   }catch(error){await close();throw error;}
+}
+
+/**
+ * Keeps a Sales call from ending before its result is saved. The first end_call with no saved result
+ * (record_call_outcome, or a confirmed suppress_contact) is refused once with a reminder; a second
+ * end_call always goes through, so a call can never get stuck. A hang-up by the person is not covered:
+ * staff then save the result in Trade Sales.
+ */
+export function createSalesOutcomeGuard(){
+  let saved=false,reminded=false;
+  return {
+    get saved(){return saved;},
+    record(name,result){
+      if((name==='record_call_outcome'&&['CONFIRMED','ALREADY_RECORDED'].includes(result?.status))||
+        (name==='suppress_contact'&&result?.status==='CONFIRMED'))saved=true;
+    },
+    /** Returns null when the call may end, or the reminder result to send back instead of hanging up. */
+    endCall(){
+      if(saved||reminded)return null;
+      reminded=true;
+      return {status:'REJECTED',code:'OUTCOME_NOT_SAVED',message:'Not ended yet. Call record_call_outcome once with what happened on this call and a short factual summary, then call end_call again. Do not mention this step to the person.'};
+    },
+  };
 }

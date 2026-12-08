@@ -28,7 +28,7 @@ test('an old backend with no brief, or an unknown value, gives today\'s generic 
   assert.equal(salesInstructions({available,call:{}}),generic);
   assert.equal(salesInstructions({available,call:{callType:'sales_pitch',conversationStyle:'pushy'}}),generic);
   assert.equal(salesInstructions({available,call:{callType:'__proto__',conversationStyle:'constructor'}}),generic);
-  assert.match(generic,/authorised test call/);
+  assert.match(generic,/approved sales call/);
   assert.doesNotMatch(generic,/Style:/);
 });
 
