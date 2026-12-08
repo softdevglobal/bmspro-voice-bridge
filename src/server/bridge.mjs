@@ -344,6 +344,7 @@ wss.on('connection', media => {
   const finish = (reason, hangupMedia = true) => {
     if (closing) return;
     closing = true;
+    if (outbound?.purpose === 'sales_trade') salesOutbound?.mediaEnded(outbound.attemptId, outbound.callId);
     listenerFeed?.close();
     endReason = reason;
     clearTimeout(setupTimer); pump.stop();
@@ -673,6 +674,7 @@ wss.on('connection', media => {
       const variables = event.channel_variables;
       const callbackToken = variables?.BMS_CALLBACK_TOKEN ?? variables?._BMS_CALLBACK_TOKEN ?? variables?.__BMS_CALLBACK_TOKEN;
       outbound = callbackToken ? sophieCallback?.take(callbackToken) ?? salesOutbound?.take(callbackToken) : undefined;
+      if (outbound?.purpose === 'sales_trade') salesOutbound?.mediaStarted(outbound.attemptId, outbound.callId);
       const invoiceCall = outbound?.purpose === 'overdue_invoice';
       const ownerCall=outbound?.purpose==='owner_requested';
       const ownerNotificationCall=outbound?.purpose==='owner_notification';
