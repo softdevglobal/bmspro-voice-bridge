@@ -25,10 +25,10 @@ const greetingRules =
 const speak = (sentence, name='Sophie') =>
   `Speak this greeting in English, preserving the complete sentence "My name is ${name}": "${sentence}" ${name === 'Sophie' ? greetingRules : 'Then pause and listen. Do not call a tool before greeting.'}`;
 
-/** The fixed opening line Sophie must say for this mode. */
+/** The fixed opening line the agent must say for this mode. */
 export function openingGreeting(config) {
   if (config.mode === 'sales-trade')
-    return speak(salesGreeting({contactName: config.contactName, callType: config.callType}));
+    return speak(salesGreeting({contactName: config.contactName, callType: config.callType}), 'Tinara');
   if (config.mode === 'onboarding')
     return speak(
       'Hi, thanks for calling BMS Pro. My name is Sophie, your AI assistant. Shall we get your business set up?',

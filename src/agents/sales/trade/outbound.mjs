@@ -18,8 +18,9 @@ const numberHash = (key, number) => createHmac('sha256', key).update(number).dig
 export function createSalesReceipts({file, now = Date.now}) {
   const path = resolve(file);
   const receipts = new Map();
-  // Completed media timing remains available for the recording history for 90 days.
-  const live = receipt => receipt && now() - receipt.at <= (receipt.endedAt ? 90 * RECEIPT_TTL_MS : RECEIPT_TTL_MS) ? receipt : undefined;
+  // Completed media timing remains available for the recording history for 90 days, but only when Command Center said
+  // recording is approved for the call. Otherwise a receipt is kept for the usual day and holds no recording details.
+  const live = receipt => receipt && now() - receipt.at <= (receipt.endedAt && receipt.recordingAllowed ? 90 * RECEIPT_TTL_MS : RECEIPT_TTL_MS) ? receipt : undefined;
   const save = () => {
     try {
       for (const [id, receipt] of receipts) if (!live(receipt)) receipts.delete(id);
@@ -102,13 +103,22 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
       const receipt = receipts.get(id);
       if (receipt?.callId === callId && receipt.answeredAt) receipts.set(id, {...receipt, endedAt:now()});
     },
+    /**
+     * The person asked to stop recording and Command Center confirmed it. From now on the status answer carries no
+     * recording details for this call (no times, caller ID or number hash), so nothing can be used to look its audio up.
+     * The audio itself sits in the phone system; Command Center asks staff to remove it.
+     */
+    recordingDeclined(id, callId) {
+      const receipt = receipts.get(id);
+      if (receipt?.callId === callId && !receipt.recordingDeclined) receipts.set(id, {...receipt, recordingDeclined:true});
+    },
     status(req, res) {
       if (req.method !== 'GET') return send(res, 405, {});
       if (!authorised(req)) return send(res, 401, {});
       const id = new URL(req.url, 'http://localhost').searchParams.get('id');
       if (!ID.test(id || '')) return send(res, 400, {});
       const receipt = receipts.get(id);
-      return receipt ? send(res, 200, {id, status:receipt.status, code:receipt.code ?? null, ...(receipt.endedAt ? {recordingContext:{leadId:receipt.leadId, callId:receipt.callId, numberHash:receipt.numberHash, callerId:receipt.callerId, dialPrefix:receipt.dialPrefix, answeredAt:receipt.answeredAt, endedAt:receipt.endedAt}} : {})}) : send(res, 404, {status:'NOT_FOUND'});
+      return receipt ? send(res, 200, {id, status:receipt.status, code:receipt.code ?? null, ...(receipt.recordingDeclined ? {recordingDeclined:true} : receipt.endedAt && receipt.recordingAllowed ? {recordingContext:{leadId:receipt.leadId, callId:receipt.callId, numberHash:receipt.numberHash, callerId:receipt.callerId, dialPrefix:receipt.dialPrefix, answeredAt:receipt.answeredAt, endedAt:receipt.endedAt}} : {})}) : send(res, 404, {status:'NOT_FOUND'});
     },
     async handle(req, res) {
       if (req.method !== 'POST') return send(res, 405, {});
@@ -119,14 +129,21 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
           !/^[0-9a-f-]{36}$/i.test(body?.callId || '') || !/^\+61[23478]\d{8}$/.test(body?.number || '') ||
           typeof body?.scopeToken !== 'string' || body.scopeToken.length < 80 || body.scopeToken.length > 4096 ||
           typeof body?.contactName !== 'string' || body.contactName.length > 120) return send(res, 400, {});
+      // The last-mile check: Command Center names the latest moment this call may be placed. A request without one is
+      // refused, so an older backend cannot dial without the check.
+      const dispatchBy = typeof body?.dispatchBy === 'string' ? Date.parse(body.dispatchBy) : NaN;
+      if (!Number.isFinite(dispatchBy)) return send(res, 400, {code:'DISPATCH_WINDOW_REQUIRED'});
       const previous = receipts.get(body.id);
       if (previous) {
         if (previous.leadId !== body.leadId || previous.numberHash !== numberHash(secret, body.number) || previous.callId !== body.callId) return send(res, 409, {});
         // The same request again, also after a restart: never dial twice; answer with what is known.
         return send(res, 200, inflight.has(body.id) ? await inflight.get(body.id) : {status:previous.status, code:previous.code ?? null});
       }
+      // Only a new dial is held to the deadline; asking again about a call already known (above) is always answered.
+      if (now() > dispatchBy) return send(res, 409, {status:'REJECTED', code:'DISPATCH_WINDOW_PASSED'});
       if (dialing || !hasCapacity() || receipts.recent(60 * 60_000) >= 100) return send(res, 429, {status:'BUSY'});
-      const receipt = {leadId:body.leadId, numberHash:numberHash(secret, body.number), callId:body.callId};
+      // recordingAllowed is true only when the backend says so; a missing or any other value means no recording details are kept.
+      const receipt = {leadId:body.leadId, numberHash:numberHash(secret, body.number), callId:body.callId, recordingAllowed:body.recording === true};
       // No receipt, no dial: a call the bridge could not account for after a restart is never placed.
       if (!receipts.set(body.id, {...receipt, status:'DIAL_REQUESTED', code:null})) {
         receipts.delete(body.id);
