@@ -9,7 +9,7 @@ import {createTradeSalesOutbound} from '../src/agents/sales/trade/outbound.mjs';
 const receiptsPath = () => join(mkdtempSync(join(tmpdir(), 'sales-receipts-')), 'state', 'receipts.json');
 
 const secret='sales-control-test-secret-123456789012';
-const input={id:'a'.repeat(64),leadId:'b'.repeat(64),callId:'180d0d8f-4e19-43a1-b274-dd88a238b8e3',number:'+61412345678',contactName:'Test Contact',scopeToken:'signed.'.padEnd(100,'x')};
+const input={id:'a'.repeat(64),leadId:'b'.repeat(64),callId:'180d0d8f-4e19-43a1-b274-dd88a238b8e3',number:'+61412345678',contactName:'Test Contact',scopeToken:'signed.'.padEnd(100,'x'),dispatchBy:'2999-01-01T00:00:00.000Z',recording:true};
 test('Sales outbound is disabled without explicit flag',()=>{
   assert.equal(createTradeSalesOutbound({env:{},backendUrl:'https://example.com/api',hasCapacity:()=>true}),null);
 });
@@ -128,4 +128,59 @@ test('recording timing is bound to a Sales call and survives restart beyond one 
   assert.equal(status.body.recordingContext.answeredAt,100000);
   assert.equal(status.body.recordingContext.endedAt,120000);
   assert.equal(JSON.stringify(status.body).includes(input.number),false);
+});
+
+test('after the person declines recording, the status answer carries no recording details', async t => {
+  const file=receiptsPath(); let clock=100000;
+  const first=await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=> 'ANSWERED'});
+  await first.send(input);
+  const service=createTradeSalesOutbound({env,backendUrl:'https://example.com/api',hasCapacity:()=>true,receiptsFile:file,now:()=>clock});
+  service.mediaStarted(input.id,input.callId); clock+=20000;
+  service.recordingDeclined(input.id,'wrong-call');
+  service.recordingDeclined(input.id,input.callId);
+  service.mediaEnded(input.id,input.callId);
+  const later=await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=>{throw new Error('must not redial');}});
+  const {body}=await later.status(input.id);
+  assert.equal(body.status,'ANSWERED');
+  assert.equal(body.recordingDeclined,true);
+  assert.equal(body.recordingContext,undefined);
+  for(const value of [input.number,'callerId','answeredAt','numberHash'])assert.equal(JSON.stringify(body).includes(value),false,value);
+});
+
+test('the bridge refuses a dial with no deadline or a deadline that has passed, and never dials it', async t => {
+  let dials=0,clock=Date.parse('2026-12-07T00:00:00Z');
+  const service=await serve(t,{receiptsFile:receiptsPath(),now:()=>clock,dial:async()=>{dials++;return 'ANSWERED';}});
+  const {dispatchBy,...without}=input;
+  const missing=await service.send(without);
+  assert.deepEqual([missing.status,await missing.json()],[400,{code:'DISPATCH_WINDOW_REQUIRED'}]);
+  const late=await service.send({...input,dispatchBy:new Date(clock-1000).toISOString()});
+  assert.deepEqual([late.status,await late.json()],[409,{status:'REJECTED',code:'DISPATCH_WINDOW_PASSED'}]);
+  assert.equal((await service.send({...input,dispatchBy:'soon'})).status,400);
+  assert.equal(dials,0);
+  assert.equal((await service.status(input.id)).code,404,'no receipt for a call that was never placed');
+  const ok=await service.send({...input,dispatchBy:new Date(clock+1000).toISOString()});
+  assert.equal(ok.status,200);
+  assert.equal(dials,1);
+  // The same request again after the deadline is still answered from the receipt, and never dials twice.
+  clock+=60_000;
+  assert.equal((await service.send({...input,dispatchBy:new Date(clock-30_000).toISOString()})).status,200);
+  assert.equal(dials,1);
+});
+
+test('without approval to record, the bridge keeps no recording details and only a day of receipt', async t => {
+  for(const recording of [false,undefined,'true',1]){
+    const file=receiptsPath(); let clock=Date.parse('2026-12-07T00:00:00Z');
+    const first=await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=> 'ANSWERED'});
+    const {recording:_ignored,...rest}=input;
+    await first.send(recording===undefined?rest:{...rest,recording});
+    const service=createTradeSalesOutbound({env,backendUrl:'https://example.com/api',hasCapacity:()=>true,receiptsFile:file,now:()=>clock});
+    service.mediaStarted(input.id,input.callId); clock+=20000;
+    service.mediaEnded(input.id,input.callId);
+    const now=await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=>{throw new Error('must not redial');}});
+    const body=(await now.status(input.id)).body;
+    assert.equal(body.status,'ANSWERED',String(recording));
+    assert.equal(body.recordingContext,undefined,String(recording));
+    clock+=25*60*60_000;
+    assert.equal((await (await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=>'ANSWERED'})).status(input.id)).code,404,'gone after a day');
+  }
 });

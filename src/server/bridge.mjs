@@ -168,8 +168,8 @@ const liveListen = process.env.BMSPRO_LIVE_LISTEN_ENABLED === 'true' && tenantRo
       joinConfig: loadLiveJoin(), resolveRoute: did => resolveConfigForDid(did, tenantRoutes),
     }) : null;
 const server = http.createServer((req, res) => {
-  if(req.url==='/sophie-sales-call'&&salesOutbound&&!shuttingDown){void salesOutbound.handle(req,res);return;}
-  if(req.url?.startsWith('/sophie-sales-call/status?')&&salesOutbound&&!shuttingDown){salesOutbound.status(req,res);return;}
+  if((req.url==='/tinara-sales-call'||req.url==='/sophie-sales-call')&&salesOutbound&&!shuttingDown){void salesOutbound.handle(req,res);return;}
+  if((req.url?.startsWith('/tinara-sales-call/status?')||req.url?.startsWith('/sophie-sales-call/status?'))&&salesOutbound&&!shuttingDown){salesOutbound.status(req,res);return;}
   if (req.url === '/sophie-callback' && sophieCallback && !shuttingDown) {
     void sophieCallback.handle(req, res);
     return;
@@ -254,7 +254,7 @@ wss.on('connection', media => {
   let lastSpeechPlaybackAt = -Infinity, leadSent = false;
   const bargeIn = createBargeInDetector();
   const hangup = createHangupController();
-  const salesOutcome = createSalesOutcomeGuard(); // Sales calls: save the result before Sophie hangs up
+  const salesOutcome = createSalesOutcomeGuard(); // Sales calls: save the result before the agent hangs up
   // Caller started a new turn: drop Sophie's queued (now stale) audio so she
   // stops straight away, like a person would. Asterisk's small playback lead is
   // flushed too and rebuilt before her next words.
@@ -566,6 +566,9 @@ wss.on('connection', media => {
       // Dialog manager: update progress, then add the current step and next hint for the AI.
       if (allowed && !endCall && !scheduleCallback) dialog?.record(item.name, result);
       if (allowed && businessConfig?.mode === 'sales-trade') salesOutcome.record(item.name, result);
+      // The person declined recording and the backend confirmed it: stop handing out this call's recording details.
+      if (allowed && businessConfig?.mode === 'sales-trade' && item.name === 'stop_recording' && result?.status === 'CONFIRMED' && outbound?.purpose === 'sales_trade')
+        salesOutbound?.recordingDeclined(outbound.attemptId, outbound.callId);
       const resultText = JSON.stringify(dialog ? dialog.annotate(result) : result);
       const rejectionCodes = new Map([
         ["Black's safe AI booking contract is not deployed. Transfer to staff.", 'BLACK_AI_BOOKING_CONTRACT_NOT_READY'],
@@ -915,7 +918,7 @@ wss.on('connection', media => {
           if (/\bsophie\b/i.test(greetingTranscript)) {
             greetingNameConfirmed = true;
             greetingTranscript = '';
-            log('Greeting v3: assistant transcript includes Sophie.');
+            log('Greeting v3: assistant transcript includes the agent name.');
           }
         }
         if (event.type === 'error') {

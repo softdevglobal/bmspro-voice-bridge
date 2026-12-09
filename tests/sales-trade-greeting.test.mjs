@@ -3,10 +3,10 @@ import test from 'node:test';
 import {knownSalesCallType, SALES_CALL_TYPES, salesGreeting} from '../src/agents/sales/trade/greeting.mjs';
 import {openingGreeting} from '../src/agents/registry.mjs';
 
-test('every greeting says Sophie is an AI and asks for the contact by name, and says nothing else about the lead',()=>{
+test('every greeting says Tinara is an AI and asks for the contact by name, and says nothing else about the lead',()=>{
   for(const callType of [...SALES_CALL_TYPES,undefined,'sales_pitch','__proto__']){
     const text=salesGreeting({contactName:'Dana Smith',callType});
-    assert.match(text,/^Hi, this is Sophie, the AI sales assistant from BMS Pro Trade/);
+    assert.match(text,/^Hi, this is Tinara, an AI assistant from BMS Pro Trade/);
     assert.match(text,/May I speak with Dana Smith\?$/);
     assert.doesNotMatch(text,/trial|demo|price|plan|payment|lost/i);
   }
