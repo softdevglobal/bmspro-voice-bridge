@@ -1,3 +1,4 @@
+import {sendSalesTranscript} from '../agents/sales/trade/transcript.mjs';
 import http from 'node:http'; // plain http server 
 import { randomUUID } from 'node:crypto'; // unique IDs for calls and telemetry events
 import OpenAI from 'openai'; // open ai SDK client
@@ -370,6 +371,7 @@ wss.on('connection', media => {
           log(`Callback after hangup: status=FAILED code=${safeCode(error?.cause?.code || error?.code || error?.name)}`);
         }
       })
+      .then(() => sendSalesTranscript({outbound,record:callRecord,log}))
       .then(() => sendTradeCallRecord({config: businessConfig, businessId: businessSession?.profile?.businessId, record: callRecord, log}))
       .then(() => businessSession?.close()).catch(() => {});
     queue = Buffer.alloc(0);
