@@ -165,5 +165,6 @@ test('booking and link wording appears only when Command Center offers those too
   const full=salesInstructions({available:[...SALES_TRADE_TOOLS,'offer_demo_slots','hold_demo_slot','confirm_demo_booking','send_demo_link'],call});
   assert.match(full,/only when confirm_demo_booking returns CONFIRMED/);
   assert.match(full,/call send_demo_link/);
+  assert.match(full,/route set to that route id/);
   assert.doesNotMatch(full,/cannot book a demo|cannot send a link/);
 });
