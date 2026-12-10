@@ -103,13 +103,14 @@ test('the plan facts rule appears only when the tool is offered, and every call 
   }
 });
 
-test('Tinara runs the call: AI persona, one scene, ten routes, no questionnaire, no money claims',()=>{
+test('Tinara runs the call: AI persona, plain explanation, ten routes, no questionnaire, no money claims',()=>{
   const available=[...SALES_TRADE_TOOLS];
   for(const callType of [undefined,'intro','qualification','demo_booking','winback']){
     const text=salesInstructions({available,call:callType?{callType,conversationStyle:'consultative'}:undefined});
     assert.match(text,/You are Tinara/);
     assert.doesNotMatch(text,/Sophie/);
-    assert.match(text,/apply for a job/);
+    assert.match(text,/BMS Pro Trade is software for trade businesses/);
+    assert.doesNotMatch(text,/apply for a job/);
     assert.match(text,/Do not run discovery questions/);
     assert.doesNotMatch(text,/ask only the questions listed|one question at a time/i);
     for(const route of ['missed calls','inbox overload','quote writing','stale quotes','overdue payments','rescheduling','existing receptionist','existing software','cost','busy or send info'])
