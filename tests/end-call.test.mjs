@@ -43,3 +43,27 @@ test('the caller speaking again cancels the hang-up', () => {
   assert.equal(c.pending, false);
   assert.equal(tick(c, 60000), false);
 });
+
+test('on a sales call a goodbye back keeps the hang-up, but a real question cancels it', () => {
+  const bye = createHangupController();
+  assert.equal(bye.callerSaid('hello'), false);              // nothing pending
+  bye.request(0);
+  for (const fragment of ['Okay', ' thanks', ' a lot,', ' by', 'e.']) bye.callerSaid(fragment);
+  assert.equal(bye.pending, true);
+
+  const question = createHangupController();
+  question.request(0);
+  question.callerSaid('Actually,');
+  assert.equal(question.callerSaid(' how much is it'), true);
+  assert.equal(question.pending, false);
+
+  const phrases = createHangupController();                  // Deepgram: whole phrases, no punctuation
+  phrases.request(0);
+  phrases.callerSaid('okay thanks ');
+  assert.equal(phrases.callerSaid('bye '), false);
+  assert.equal(phrases.callerSaid('hold on '), true);
+
+  const wait = createHangupController();
+  wait.request(0);
+  assert.equal(wait.callerSaid('wait '), true);
+});
