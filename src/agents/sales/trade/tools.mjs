@@ -120,7 +120,8 @@ export async function openTradeSalesSession(config) {
 /**
  * Keeps a Sales call from ending before its result is saved. The first end_call with no saved result
  * (record_call_outcome, or a confirmed suppress_contact) is refused once with a reminder; a second
- * end_call always goes through, so a call can never get stuck. A hang-up by the person is not covered:
+ * end_call always goes through, so a call can never get stuck. record() returns true when it saves
+ * the result of a call that was refused, so the bridge can hang up without waiting for a second end_call. A hang-up by the person is not covered:
  * staff then save the result in Trade Sales.
  */
 export function createSalesOutcomeGuard(){
@@ -129,7 +130,12 @@ export function createSalesOutcomeGuard(){
     get saved(){return saved;},
     record(name,result){
       if((name==='record_call_outcome'&&['CONFIRMED','ALREADY_RECORDED'].includes(result?.status))||
-        (name==='suppress_contact'&&result?.status==='CONFIRMED')||(name==='stop_recording'&&result?.status==='CONFIRMED'))saved=true;
+        (name==='suppress_contact'&&result?.status==='CONFIRMED')||(name==='stop_recording'&&result?.status==='CONFIRMED')){
+        const endWasHeld=reminded&&!saved;
+        saved=true;
+        return endWasHeld;
+      }
+      return false;
     },
     /** Returns null when the call may end, or the reminder result to send back instead of hanging up. */
     endCall(){

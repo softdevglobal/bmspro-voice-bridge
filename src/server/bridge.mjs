@@ -13,7 +13,7 @@ import {createInputAudioClock, createPacedAudioTimer} from '../audio/input-audio
 import {createOutputQueueGuard} from '../audio/output-queue-guard.mjs';
 import {createDraftTypingCue, pcmuHasSpeech} from '../audio/draft-typing.mjs'; // typing sound
 import {createBargeInDetector} from '../audio/barge-in.mjs'; // stop Sophie when the caller starts talking
-import {END_CALL_TOOL, END_CALL_VOICE_RULE, END_CALL_BACKEND_RULE, createHangupController} from '../agents/end-call.mjs'; // Sophie can end the call after a goodbye
+import {END_CALL_TOOL, END_CALL_VOICE_RULE, END_CALL_BACKEND_RULE, SALES_END_CALL_TOOL, SALES_END_CALL_VOICE_RULE, SALES_END_CALL_BACKEND_RULE, SALES_ENDING_MESSAGE, createHangupController} from '../agents/end-call.mjs'; // Sophie can end the call after a goodbye
 import {createCallTranscript} from '../observability/call-transcript.mjs'; // per-call transcript file writer
 import {createCallRecord, sendTradeCallRecord} from '../observability/call-record.mjs'; // call log saved to Trade (Firebase) after hang-up
 import {createOwnerVoiceHandler} from '../agents/trade/trade-owner-voice.mjs';
@@ -480,7 +480,7 @@ wss.on('connection', media => {
           log('End call: held once until the Sales result is saved.');
         } else if (endCall) {
           // Handled by the bridge: hang up once Sophie's goodbye has played (see the audio pump).
-          result = hangup.request(performance.now());
+          result = hangup.request(performance.now(), businessConfig?.mode === 'sales-trade' ? SALES_ENDING_MESSAGE : undefined);
           log('End call: requested by Sophie; hanging up after her goodbye.');
         } else if (scheduleCallback) {
           draftTyping.stop();
@@ -567,7 +567,11 @@ wss.on('connection', media => {
       }
       // Dialog manager: update progress, then add the current step and next hint for the AI.
       if (allowed && !endCall && !scheduleCallback) dialog?.record(item.name, result);
-      if (allowed && businessConfig?.mode === 'sales-trade') salesOutcome.record(item.name, result);
+      if (allowed && businessConfig?.mode === 'sales-trade' && salesOutcome.record(item.name, result)) {
+        hangup.request(performance.now());
+        result = {...result, message: SALES_ENDING_MESSAGE};
+        log('End call: Sales result saved; hanging up after the goodbye.');
+      }
       // The person declined recording and the backend confirmed it: stop handing out this call's recording details.
       if (allowed && businessConfig?.mode === 'sales-trade' && item.name === 'stop_recording' && result?.status === 'CONFIRMED' && outbound?.purpose === 'sales_trade')
         salesOutbound?.recordingDeclined(outbound.attemptId, outbound.callId);
@@ -740,7 +744,7 @@ wss.on('connection', media => {
       let toolsUpdateSent = false, setupFailed = false, callerSpokeBeforeTools = false, dateInstructions;
       const backendPrompt = () => renameAgent([
         businessConfig.mode === 'trade' && !ownerNotificationCall ? renameAgent(CUSTOMER_ACCESS_RULE) : '',
-        renameAgent(businessSession.backendInstructions ?? backendInstructions(businessConfig)), END_CALL_BACKEND_RULE, callAgentName !== 'Sophie' ? `Tool results and older records may say Sophie; that means you. Always call yourself ${callAgentName}.` : '',
+        renameAgent(businessSession.backendInstructions ?? backendInstructions(businessConfig)), businessConfig.mode === 'sales-trade' ? SALES_END_CALL_BACKEND_RULE : END_CALL_BACKEND_RULE, callAgentName !== 'Sophie' ? `Tool results and older records may say Sophie; that means you. Always call yourself ${callAgentName}.` : '',
         customerOutbound ? CALLBACK_REQUEST_RULE : '',
         businessSession.turnInstructions || '', dateInstructions, dialog?.enforce ? DIALOG_INSTRUCTIONS : '',
       ].join(' '));
@@ -873,7 +877,7 @@ wss.on('connection', media => {
             businessConfig.mode === 'trade' && !ownerNotificationCall && activeCallerOptOutNumber ? 'record_customer_do_not_call is available only for this current Trade call and takes no phone number. Use it only after the person has confirmed they are the intended customer and clearly asked not to receive further calls. Do not use it for requests to call later. Only say the block was saved after RECORDED; if it fails, say you could not save it and the business will be notified.' : '',
             'Keep routine replies to one or two short sentences and ask one question at a time. If backend work takes time, briefly acknowledge the request while waiting; do not announce an unverified result.',
             'If the caller starts talking while you are speaking, stop at once, listen to them and respond to what they said; do not finish or repeat the sentence you were saying.',
-            END_CALL_VOICE_RULE,
+            businessConfig.mode === 'sales-trade' ? SALES_END_CALL_VOICE_RULE : END_CALL_VOICE_RULE,
             greetFirst ? '' : businessSession.turnInstructions || '',
             dateInstructions,
           ].map(renameAgent).join(' '),
@@ -889,7 +893,7 @@ wss.on('connection', media => {
               instructions: outbound ? CALLBACK_REQUEST_RULE + ' ' + END_CALL_BACKEND_RULE
                 : 'Trade is connecting. Retain the caller’s request and acknowledge it briefly. Do not claim an action was performed.',
             } : {tools: [...businessSession.tools, ...(customerOutbound ? [SCHEDULE_CUSTOMER_CALLBACK_TOOL] : []),
-              ...(businessConfig.mode === 'trade' && !ownerNotificationCall && activeCallerOptOutNumber ? [RECORD_CUSTOMER_OPT_OUT_TOOL] : []), END_CALL_TOOL], instructions: backendPrompt()}),
+              ...(businessConfig.mode === 'trade' && !ownerNotificationCall && activeCallerOptOutNumber ? [RECORD_CUSTOMER_OPT_OUT_TOOL] : []), businessConfig.mode === 'sales-trade' ? SALES_END_CALL_TOOL : END_CALL_TOOL], instructions: backendPrompt()}),
           }}
         }});
       };
@@ -906,12 +910,15 @@ wss.on('connection', media => {
           outputQueueGuard.clear();
           draftTyping.stop();
           command('FLUSH_MEDIA'); leadSent = false;
-          hangup.cancel();
+          if (businessConfig.mode !== 'sales-trade' && hangup.cancel()) log('End call: cancelled because the caller started speaking.');
         }
+        if (businessConfig.mode === 'sales-trade' && event.type === 'session.input_transcript.delta' && typeof event.delta === 'string' &&
+            // Deepgram sends whole phrases; GPT Live sends pieces of words with their own spacing.
+            hangup.callerSaid(live instanceof DeepgramVoice ? `${event.delta} ` : event.delta)) log('End call: cancelled because the caller kept talking.');
         if (!closing && answeredAt !== undefined && bargeIn.isNewCallerTurn(event)) {
           interruptPlayback();
           // The caller is still talking after Sophie offered to end the call: stay on the line.
-          if (hangup.cancel()) log('End call: cancelled because the caller kept talking.');
+          if (businessConfig.mode !== 'sales-trade' && hangup.cancel()) log('End call: cancelled because the caller kept talking.');
         }
         // Inspect only the beginning of assistant speech; never print transcript
         // content. This distinguishes generated wording from playback clipping.

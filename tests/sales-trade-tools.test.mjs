@@ -94,3 +94,12 @@ test('a saved result, an earlier saved result or a confirmed opt-out lets the ca
   failedOptOut.record('suppress_contact',{status:'UNAVAILABLE'});
   assert.equal(failedOptOut.endCall().code,'OUTCOME_NOT_SAVED');
 });
+
+test('saving the result after a refused end_call tells the bridge to hang up', () => {
+  const held = createSalesOutcomeGuard();
+  held.endCall();
+  assert.equal(held.record('record_call_outcome', {status: 'CONFIRMED'}), true);
+
+  const midCall = createSalesOutcomeGuard();                  // saved while still talking: stay on the line
+  assert.equal(midCall.record('record_call_outcome', {status: 'CONFIRMED'}), false);
+});
