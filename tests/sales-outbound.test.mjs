@@ -72,7 +72,8 @@ test('a dial receipt survives a restart, and the same plan is never dialled twic
   // The file holds ids, a keyed hash and codes only: never the number, the name or the scope token.
   const raw=readFileSync(file,'utf8');
   for(const value of ['61412345678','Test Contact',input.scopeToken]) assert.equal(raw.includes(value),false);
-  assert.equal(statSync(file).mode&0o777,0o600);
+  // Windows has no owner-only file mode, so the permission can only be checked elsewhere.
+  if(process.platform!=='win32') assert.equal(statSync(file).mode&0o777,0o600);
 });
 
 test('a dial still in progress when the bridge stopped is unknown after the restart and is not dialled again',async t=>{
