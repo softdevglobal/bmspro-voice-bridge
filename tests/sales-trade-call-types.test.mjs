@@ -169,3 +169,14 @@ test('booking and link wording appears only when Command Center offers those too
   assert.match(full,/route set to that route id/);
   assert.doesNotMatch(full,/cannot book a demo|cannot send a link/);
 });
+
+test('every call type offers the demo when the person is interested, and never introduces herself twice',()=>{
+  const available=[...SALES_TRADE_TOOLS];
+  for(const callType of [undefined,...CALL_TYPES]){
+    const text=salesInstructions({available,call:callType?{callType,conversationStyle:'direct'}:undefined});
+    if(callType==='demo_followup'){assert.doesNotMatch(text,/offer the demo:/);assert.match(text,/never offer the demo or the demo link again/);}
+    else assert.match(text,/Whenever the person shows interest, asks how it would help them or asks what it does, offer the demo/,String(callType));
+    assert.match(text,/never introduce yourself again/,String(callType));
+    assert.doesNotMatch(text,/good question/i,String(callType));
+  }
+});
