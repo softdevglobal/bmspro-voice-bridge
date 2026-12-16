@@ -66,7 +66,7 @@ const readBody = async req => {
 };
 
 /**
- * Only the Command Center Sales worker may submit a scoped outbound test call. Every attempt is recorded in the
+ * Only the Command Center Sales worker may submit a scoped outbound call. Every attempt is recorded in the
  * receipts file (BMSPRO_SALES_TRADE_RECEIPTS_FILE, default ./state/sales-trade-receipts.json) before it is
  * dialled, and a plan id with a receipt is never dialled again, also after a restart.
  */
