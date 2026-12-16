@@ -186,3 +186,43 @@ test('a lead name that is an email or not a name is never read out loud',async()
   assert.equal(spokenName('Priya Sharma'),'Priya Sharma');
   for(const bad of ['xediba9803@datingbomb.com','','  ',undefined,'Lead 42'])assert.equal(spokenName(bad),'the person who looks after the business',String(bad));
 });
+
+test('plan figures looked up at setup go into the prompt only when the tool is offered and the result is usable',async()=>{
+  const {planFactsInstructions}=await import('../src/agents/sales/trade/tools.mjs');
+  const found={status:'FOUND',plans:[{name:'Starter',price:'AU$29'}]};
+  assert.match(planFactsInstructions(found,['get_plan_facts']),/PLAN FACTS[\s\S]*Starter/);
+  assert.equal(planFactsInstructions(found,['search_sales_knowledge']),'');
+  for(const bad of [null,{status:'NO_MATCH',plans:[]},{status:'UNAVAILABLE'},{status:'FOUND',plans:[{note:'x'.repeat(6000)}]}])
+    assert.equal(planFactsInstructions(bad,['get_plan_facts']),'',JSON.stringify(bad).slice(0,40));
+});
+
+test('a bridge nudge never starts a second reply while one is already being worked on',async()=>{
+  const {DeepgramVoice}=await import('../src/audio/providers/deepgram.mjs');
+  const voice=new DeepgramVoice({},{key:'k'});
+  voice.busy=1;
+  assert.equal(voice.nudge('Say hello.'),false);
+  voice.close();
+  assert.equal(voice.nudge('Say hello.'),false);
+});
+
+test('sound cues the model writes are never spoken',async()=>{
+  const {withoutStageDirections}=await import('../src/audio/providers/deepgram.mjs');
+  assert.equal(withoutStageDirections('[tongue click] I can check that now.'),'I can check that now.');
+  assert.equal(withoutStageDirections('Sure (laughs), it is paid.'),'Sure, it is paid.');
+  assert.equal(withoutStageDirections('Plans start at AU$29 (every 28 days).'),'Plans start at AU$29 (every 28 days).');
+  assert.equal(withoutStageDirections('[pause]'),'');
+});
+
+test('published feature entries replace the built-in feature text, which stays as the fallback',async()=>{
+  const {featureFactsInstructions}=await import('../src/agents/sales/trade/tools.mjs');
+  const available=[...SALES_TRADE_TOOLS];
+  const published={status:'FOUND',entries:[{title:'Team and staff',text:'The owner adds staff and sets leave.'}]};
+  assert.match(featureFactsInstructions(published),/FEATURE FACTS[\s\S]*Team and staff: The owner adds staff/);
+  const withPublished=salesInstructions({available,call:undefined,featureFacts:published});
+  assert.match(withPublished,/Team and staff: The owner adds staff and sets leave\./);
+  assert.doesNotMatch(withPublished,/Talk to the AI:/);
+  for(const bad of [null,{status:'NO_MATCH',entries:[]},{status:'FOUND',entries:[]},{status:'FOUND',entries:[{title:'x',text:'y'.repeat(9000)}]}]){
+    assert.equal(featureFactsInstructions(bad),'');
+    assert.match(salesInstructions({available,call:undefined,featureFacts:bad}),/Talk to the AI:/);
+  }
+});

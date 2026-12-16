@@ -14,6 +14,13 @@ export function spokenText(text) {
     .replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+)/gm, '')
     .replace(/\n{3,}/g, '\n\n').trim();
 }
+/** Drop sound cues the model sometimes writes ("[tongue click]", "(laughs)"); they are not words to say. */
+export function withoutStageDirections(text) {
+  return String(text ?? '')
+    .replace(/\[[^\]\n]{1,40}\]/g, ' ')
+    .replace(/\((?:laughs?|laughing|chuckles?|sighs?|pauses?|smiles?|clears (?:her |his )?throat|tongue click|breathes?|inhales?|exhales?)[^)]{0,20}\)/gi, ' ')
+    .replace(/[ \t]{2,}/g, ' ').replace(/ +([.,!?])/g, '$1').trim();
+}
 export class DeepgramVoice extends EventEmitter {
   constructor(client,{key,greeting,voice,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,transformReply=text=>text,Socket=WebSocket}) {
     super();if(!((encoding==='mulaw'&&sampleRate===8000)||(encoding==='linear16'&&sampleRate===24000)))throw new Error('Unsupported audio format');this.acknowledgeLookups=acknowledgeLookups;this.encoding=encoding;this.sampleRate=sampleRate;this.client=client;this.key=key;this.Socket=Socket;this.greeting=greeting;this.voice=agentVoice(voice);this.transformReply=transformReply;this.callerSpeaking=false;
@@ -61,12 +68,20 @@ export class DeepgramVoice extends EventEmitter {
   }
   finalTurn(){this.callerSpeaking=false;const text=this.parts.join(' ').trim();this.parts=[];if(!text)return;if(text.length>8000)return this.fail();this.event('session.caller_turn.completed',{text});this.enqueue(text,this.epoch);}
   enqueue(text,epoch){
-    const queuedAt=performance.now();this.serial=this.serial.then(()=>this.respond(text,epoch,queuedAt)).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();});
+    const queuedAt=performance.now();this.busy=(this.busy||0)+1;this.serial=this.serial.then(()=>this.respond(text,epoch,queuedAt)).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();}).finally(()=>{this.busy--;});
   }
-  async respond(text,epoch,queuedAt=performance.now()){
+  /** A bridge instruction that needs a spoken reply now (silence, no reply, goodbye). Queued like a caller turn. */
+  nudge(content){
+    // A reply already being worked on answers the caller; a second turn would only answer twice.
+    if(this.closed||typeof content!=='string'||!content||this.busy>0)return false;
+    const epoch=this.epoch;this.busy=1;
+    this.serial=this.serial.then(()=>this.respond(content,epoch,performance.now(),'developer')).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();}).finally(()=>{this.busy--;});
+    return true;
+  }
+  async respond(text,epoch,queuedAt=performance.now(),role='user'){
     if(this.closed)return;
     // Retain every completed caller utterance even if a later utterance superseded its reply.
-    this.input.push({role:'user',content:text});
+    this.input.push({role,content:text});
     if(epoch!==this.epoch)return;
     if(this.input.length>400)throw new Error('History limit');
     this.turnStartedAt=queuedAt;this.prepareSpeech(epoch);
@@ -100,7 +115,7 @@ export class DeepgramVoice extends EventEmitter {
         });
       }
       if(epoch!==this.epoch||this.closed)return;
-      if(!calls.length){if(response.output_text)await this.speak(this.transformReply(response.output_text),epoch);return;}
+      if(!calls.length){const reply=withoutStageDirections(response.output_text);if(reply)await this.speak(this.transformReply(reply),epoch);return;}
     }
     throw new Error('Tool step limit');
   }
