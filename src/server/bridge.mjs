@@ -254,7 +254,7 @@ wss.on('connection', media => {
   const draftTyping = createDraftTypingCue({onPlayback: () => log(`Typing audio: playback started (v4); mode=${safeCode(businessConfig?.mode)}.`)});
   let lastSpeechPlaybackAt = -Infinity, leadSent = false;
   // Sales calls: when the caller last spoke, what was already nudged, and tool calls still running.
-  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false, callerTurnText = '';
+  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false, callerTurnText = '', lastAssistantEventAt = -Infinity;
   const nudgeLive = (suffix, content) => {
     if (closing || live.socket.readyState !== 1) return;
     sendLiveContext(live, {type: 'session.instructions.append', event_id: `${suffix}_${callId}_${Math.round(performance.now())}`, delegation_id: null, content});
@@ -663,7 +663,7 @@ wss.on('connection', media => {
       return finish('Sophie ended the call after saying goodbye');
     // Sales: the person spoke and Tinara has said nothing for 7 seconds (and no tool is running): prompt her once per turn.
     if (businessConfig?.mode === 'sales-trade' && answeredAt !== undefined && !hangup.pending && toolsPending === 0 && queue.length === 0 &&
-        lastCallerTextAt > lastSpeechPlaybackAt && lastCallerTextAt > nudgedForAt && performance.now() - lastCallerTextAt >= 7000) {
+        lastCallerTextAt > lastSpeechPlaybackAt && lastCallerTextAt > lastAssistantEventAt && lastCallerTextAt > nudgedForAt && performance.now() - lastCallerTextAt >= 7000) {
       nudgedForAt = lastCallerTextAt;
       log('Silence: no reply 7s after the caller spoke; prompting Tinara.');
       nudgeLive('silence', 'The person is waiting for your reply. Answer what they last said, briefly and naturally. If you cannot hear anything clear, say so and ask them to repeat.');
@@ -937,6 +937,7 @@ wss.on('connection', media => {
           callerTurnText += live instanceof DeepgramVoice ? ` ${event.delta}` : event.delta;
         }
         if (event.type === 'session.caller_speech.started') callerTurnText = '';
+        if (event.type === 'session.output_transcript.delta') lastAssistantEventAt = performance.now();
         // Sales: the person said goodbye but no hang-up is pending (Tinara did not call end_call, or it was cancelled earlier).
         if (businessConfig.mode === 'sales-trade' && !closing && answeredAt !== undefined && !hangup.pending &&
             event.type === 'session.input_transcript.delta' && isFarewell(callerTurnText)) {
