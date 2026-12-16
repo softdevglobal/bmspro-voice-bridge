@@ -212,3 +212,17 @@ test('sound cues the model writes are never spoken',async()=>{
   assert.equal(withoutStageDirections('Plans start at AU$29 (every 28 days).'),'Plans start at AU$29 (every 28 days).');
   assert.equal(withoutStageDirections('[pause]'),'');
 });
+
+test('published feature entries replace the built-in feature text, which stays as the fallback',async()=>{
+  const {featureFactsInstructions}=await import('../src/agents/sales/trade/tools.mjs');
+  const available=[...SALES_TRADE_TOOLS];
+  const published={status:'FOUND',entries:[{title:'Team and staff',text:'The owner adds staff and sets leave.'}]};
+  assert.match(featureFactsInstructions(published),/FEATURE FACTS[\s\S]*Team and staff: The owner adds staff/);
+  const withPublished=salesInstructions({available,call:undefined,featureFacts:published});
+  assert.match(withPublished,/Team and staff: The owner adds staff and sets leave\./);
+  assert.doesNotMatch(withPublished,/Talk to the AI:/);
+  for(const bad of [null,{status:'NO_MATCH',entries:[]},{status:'FOUND',entries:[]},{status:'FOUND',entries:[{title:'x',text:'y'.repeat(9000)}]}]){
+    assert.equal(featureFactsInstructions(bad),'');
+    assert.match(salesInstructions({available,call:undefined,featureFacts:bad}),/Talk to the AI:/);
+  }
+});
