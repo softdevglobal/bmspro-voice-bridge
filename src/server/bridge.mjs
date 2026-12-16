@@ -254,7 +254,7 @@ wss.on('connection', media => {
   const draftTyping = createDraftTypingCue({onPlayback: () => log(`Typing audio: playback started (v4); mode=${safeCode(businessConfig?.mode)}.`)});
   let lastSpeechPlaybackAt = -Infinity, leadSent = false;
   // Sales calls: when the caller last spoke, what was already nudged, and tool calls still running.
-  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false;
+  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false, callerTurnText = '';
   const nudgeLive = (suffix, content) => {
     if (closing || live.socket.readyState !== 1) return;
     sendLiveContext(live, {type: 'session.instructions.append', event_id: `${suffix}_${callId}_${Math.round(performance.now())}`, delegation_id: null, content});
@@ -930,10 +930,16 @@ wss.on('connection', media => {
         if (businessConfig.mode === 'sales-trade' && event.type === 'session.input_transcript.delta' && typeof event.delta === 'string' &&
             // Deepgram sends whole phrases; GPT Live sends pieces of words with their own spacing.
             hangup.callerSaid(live instanceof DeepgramVoice ? `${event.delta} ` : event.delta)) log('End call: cancelled because the caller kept talking.');
-        if (businessConfig.mode === 'sales-trade' && event.type === 'session.input_transcript.delta' && typeof event.delta === 'string') lastCallerTextAt = performance.now();
+        if (businessConfig.mode === 'sales-trade' && event.type === 'session.input_transcript.delta' && typeof event.delta === 'string') {
+          if (performance.now() - lastCallerTextAt > 2500) callerTurnText = '';
+          lastCallerTextAt = performance.now();
+          // Deepgram sends whole phrases; GPT Live sends pieces of words, so join them per caller turn.
+          callerTurnText += live instanceof DeepgramVoice ? ` ${event.delta}` : event.delta;
+        }
+        if (event.type === 'session.caller_speech.started') callerTurnText = '';
         // Sales: the person said goodbye but no hang-up is pending (Tinara did not call end_call, or it was cancelled earlier).
-        if (businessConfig.mode === 'sales-trade' && live instanceof DeepgramVoice && !closing && answeredAt !== undefined && !hangup.pending &&
-            event.type === 'session.input_transcript.delta' && isFarewell(event.delta)) {
+        if (businessConfig.mode === 'sales-trade' && !closing && answeredAt !== undefined && !hangup.pending &&
+            event.type === 'session.input_transcript.delta' && isFarewell(callerTurnText)) {
           if (salesOutcome.saved || goodbyeNudged) {
             hangup.request(performance.now(), SALES_ENDING_MESSAGE);
             log('End call: caller said goodbye; hanging up after the goodbye.');
