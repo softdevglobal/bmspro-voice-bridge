@@ -61,13 +61,15 @@ export class DeepgramVoice extends EventEmitter {
   }
   finalTurn(){this.callerSpeaking=false;const text=this.parts.join(' ').trim();this.parts=[];if(!text)return;if(text.length>8000)return this.fail();this.event('session.caller_turn.completed',{text});this.enqueue(text,this.epoch);}
   enqueue(text,epoch){
-    const queuedAt=performance.now();this.serial=this.serial.then(()=>this.respond(text,epoch,queuedAt)).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();});
+    const queuedAt=performance.now();this.busy=(this.busy||0)+1;this.serial=this.serial.then(()=>this.respond(text,epoch,queuedAt)).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();}).finally(()=>{this.busy--;});
   }
   /** A bridge instruction that needs a spoken reply now (silence, no reply, goodbye). Queued like a caller turn. */
   nudge(content){
-    if(this.closed||typeof content!=='string'||!content)return;
-    const epoch=this.epoch;
-    this.serial=this.serial.then(()=>this.respond(content,epoch,performance.now(),'developer')).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();});
+    // A reply already being worked on answers the caller; a second turn would only answer twice.
+    if(this.closed||typeof content!=='string'||!content||this.busy>0)return false;
+    const epoch=this.epoch;this.busy=1;
+    this.serial=this.serial.then(()=>this.respond(content,epoch,performance.now(),'developer')).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();}).finally(()=>{this.busy--;});
+    return true;
   }
   async respond(text,epoch,queuedAt=performance.now(),role='user'){
     if(this.closed)return;

@@ -186,3 +186,21 @@ test('a lead name that is an email or not a name is never read out loud',async()
   assert.equal(spokenName('Priya Sharma'),'Priya Sharma');
   for(const bad of ['xediba9803@datingbomb.com','','  ',undefined,'Lead 42'])assert.equal(spokenName(bad),'the person who looks after the business',String(bad));
 });
+
+test('plan figures looked up at setup go into the prompt only when the tool is offered and the result is usable',async()=>{
+  const {planFactsInstructions}=await import('../src/agents/sales/trade/tools.mjs');
+  const found={status:'FOUND',plans:[{name:'Starter',price:'AU$29'}]};
+  assert.match(planFactsInstructions(found,['get_plan_facts']),/PLAN FACTS[\s\S]*Starter/);
+  assert.equal(planFactsInstructions(found,['search_sales_knowledge']),'');
+  for(const bad of [null,{status:'NO_MATCH',plans:[]},{status:'UNAVAILABLE'},{status:'FOUND',plans:[{note:'x'.repeat(6000)}]}])
+    assert.equal(planFactsInstructions(bad,['get_plan_facts']),'',JSON.stringify(bad).slice(0,40));
+});
+
+test('a bridge nudge never starts a second reply while one is already being worked on',async()=>{
+  const {DeepgramVoice}=await import('../src/audio/providers/deepgram.mjs');
+  const voice=new DeepgramVoice({},{key:'k'});
+  voice.busy=1;
+  assert.equal(voice.nudge('Say hello.'),false);
+  voice.close();
+  assert.equal(voice.nudge('Say hello.'),false);
+});

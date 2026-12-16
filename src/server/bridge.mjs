@@ -966,6 +966,8 @@ wss.on('connection', media => {
             // The caller's own goodbye turn already reaches Tinara, who saves the result first; hang up as soon as it is saved.
             // A second prompt here would only make her say goodbye twice. A timer ends the call anyway so it can never get stuck.
             goodbyeNudged = true; hangupWhenSaved = true;
+            // If her goodbye turn ends without saving, ask once for the save only (no second goodbye).
+            setTimeout(() => { if (!closing && !hangup.pending && !salesOutcome.saved) nudgeLive('goodbye_save', 'The person has said goodbye. Call record_call_outcome now with a short factual summary of the call, then call end_call. Do not say goodbye again.'); }, 4000);
             setTimeout(() => { if (!closing && !hangup.pending) { hangup.request(performance.now(), SALES_ENDING_MESSAGE); log('End call: caller said goodbye; result not saved in time, hanging up.'); } }, 10000);
             log('End call: caller said goodbye before the result was saved; hanging up once it is saved.');
           }
