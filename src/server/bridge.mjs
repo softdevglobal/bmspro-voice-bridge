@@ -119,6 +119,11 @@ const backendSpeedSettings = {
   ...(backendVerbosity !== 'default' ? {text: {verbosity: backendVerbosity}} : {}),
   ...(backendServiceTier !== 'default' ? {service_tier: backendServiceTier} : {}),
 };
+// Sales calls answer short questions from a prepared prompt, so they think less by default (BMSPRO_SALES_REASONING_EFFORT overrides).
+const salesReasoningEffort = choice('BMSPRO_SALES_REASONING_EFFORT', 'minimal', ['default', 'none', 'minimal', 'low', 'medium', 'high']);
+const speedSettingsFor = mode => mode === 'sales-trade'
+  ? {...backendSpeedSettings, ...(salesReasoningEffort !== 'default' ? {reasoning: {effort: salesReasoningEffort}} : {})}
+  : backendSpeedSettings;
 console.log(`Backend model speed: reasoning=${backendReasoningEffort} verbosity=${backendVerbosity} serviceTier=${backendServiceTier}`);
 const bindHost = process.env.BMSPRO_BIND_HOST?.trim() || '127.0.0.1'; // address to bind
 const bindOctets = bindHost.split('.').map(Number); 
@@ -916,7 +921,7 @@ wss.on('connection', media => {
           audio: {format: {type: 'audio/pcmu', rate: 8000}, output: {voice: 'shimmer'}},
           delegation: {type: 'responses', responses: {
             model: 'gpt-6-luna', parallel_tool_calls: false,
-            ...backendSpeedSettings,
+            ...speedSettingsFor(businessConfig.mode),
             ...(greetFirst && !invoiceCall ? {
               tools: outbound ? [SCHEDULE_CUSTOMER_CALLBACK_TOOL, END_CALL_TOOL] : [],
               tool_choice: outbound ? 'auto' : 'none',
