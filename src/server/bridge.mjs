@@ -253,6 +253,13 @@ wss.on('connection', media => {
   let synthesisBuffering=false, synthesisComplete=false;
   const draftTyping = createDraftTypingCue({onPlayback: () => log(`Typing audio: playback started (v4); mode=${safeCode(businessConfig?.mode)}.`)});
   let lastSpeechPlaybackAt = -Infinity, leadSent = false;
+  // Sales calls: when the caller last spoke, what was already nudged, and tool calls still running.
+  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false;
+  const nudgeLive = (suffix, content) => {
+    if (closing || live.socket.readyState !== 1) return;
+    sendLiveContext(live, {type: 'session.instructions.append', event_id: `${suffix}_${callId}_${Math.round(performance.now())}`, delegation_id: null, content});
+    live.send({type: 'response.create'});
+  };
   const bargeIn = createBargeInDetector();
   const hangup = createHangupController();
   const salesOutcome = createSalesOutcomeGuard(); // Sales calls: save the result before the agent hangs up
@@ -457,6 +464,7 @@ wss.on('connection', media => {
     if (closing || typeof item.call_id !== 'string' || handledCalls.has(item.call_id)) return;
     if (++toolCallCount > maxToolCalls) return finish('tool call limit');
     handledCalls.add(item.call_id);
+    toolsPending++;
     toolQueue = toolQueue.then(async () => {
       if (closing) return;
       const toolStartedAt = performance.now();
@@ -612,7 +620,7 @@ wss.on('connection', media => {
       const code = safeCode(error?.code || error?.name || 'unknown');
       log(`Tool continuation failed: tool=${safeCode(item?.name)} code=${code}`);
       finish(`tool continuation failed: ${safeCode(item?.name)} ${code}`);
-    });
+    }).finally(() => { toolsPending--; });
   };
   // Send actual PCMU frames from the moment the route is accepted, even before
   // OpenAI is ready. The Yeastar relay/NAT may need outbound RTP to learn the
@@ -653,6 +661,13 @@ wss.on('connection', media => {
     listenerFeed?.output(frame);
     if (hangup.shouldHangUp({now: performance.now(), queuedBytes: queue.length, lastSpeechPlaybackAt}))
       return finish('Sophie ended the call after saying goodbye');
+    // Sales: the person spoke and Tinara has said nothing for 7 seconds (and no tool is running): prompt her once per turn.
+    if (businessConfig?.mode === 'sales-trade' && answeredAt !== undefined && !hangup.pending && toolsPending === 0 && queue.length === 0 &&
+        lastCallerTextAt > lastSpeechPlaybackAt && lastCallerTextAt > nudgedForAt && performance.now() - lastCallerTextAt >= 7000) {
+      nudgedForAt = lastCallerTextAt;
+      log('Silence: no reply 7s after the caller spoke; prompting Tinara.');
+      nudgeLive('silence', 'The person is waiting for your reply. Answer what they last said, briefly and naturally. If you cannot hear anything clear, say so and ask them to repeat.');
+    }
     if (length && firstPlaybackAt === undefined) {
       firstPlaybackAt = performance.now();
       log(`First audio sent to Asterisk: answerToPlaybackMs=${Math.round(firstPlaybackAt - answeredAt)} totalSetupMs=${Math.round(firstPlaybackAt - setupStartedAt)}`);
@@ -915,11 +930,20 @@ wss.on('connection', media => {
         if (businessConfig.mode === 'sales-trade' && event.type === 'session.input_transcript.delta' && typeof event.delta === 'string' &&
             // Deepgram sends whole phrases; GPT Live sends pieces of words with their own spacing.
             hangup.callerSaid(live instanceof DeepgramVoice ? `${event.delta} ` : event.delta)) log('End call: cancelled because the caller kept talking.');
+        if (businessConfig.mode === 'sales-trade' && event.type === 'session.input_transcript.delta' && typeof event.delta === 'string') lastCallerTextAt = performance.now();
         // Sales: the person said goodbye but no hang-up is pending (Tinara did not call end_call, or it was cancelled earlier).
         if (businessConfig.mode === 'sales-trade' && live instanceof DeepgramVoice && !closing && answeredAt !== undefined && !hangup.pending &&
             event.type === 'session.input_transcript.delta' && isFarewell(event.delta)) {
-          hangup.request(performance.now(), SALES_ENDING_MESSAGE);
-          log('End call: caller said goodbye; hanging up after the goodbye.');
+          if (salesOutcome.saved || goodbyeNudged) {
+            hangup.request(performance.now(), SALES_ENDING_MESSAGE);
+            log('End call: caller said goodbye; hanging up after the goodbye.');
+          } else {
+            // Save the result first, then end. A timer ends the call anyway so it can never get stuck.
+            goodbyeNudged = true;
+            nudgeLive('goodbye_save', 'The person has said goodbye. Call record_call_outcome now with a short factual summary, say one short goodbye, then call end_call.');
+            setTimeout(() => { if (!closing && !hangup.pending) { hangup.request(performance.now(), SALES_ENDING_MESSAGE); log('End call: caller said goodbye; result not saved in time, hanging up.'); } }, 10000);
+            log('End call: caller said goodbye before the result was saved; asked Tinara to save it first.');
+          }
         }
         if (!closing && answeredAt !== undefined && bargeIn.isNewCallerTurn(event)) {
           interruptPlayback();
