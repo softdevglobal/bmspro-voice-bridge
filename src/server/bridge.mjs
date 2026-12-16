@@ -254,7 +254,7 @@ wss.on('connection', media => {
   const draftTyping = createDraftTypingCue({onPlayback: () => log(`Typing audio: playback started (v4); mode=${safeCode(businessConfig?.mode)}.`)});
   let lastSpeechPlaybackAt = -Infinity, leadSent = false;
   // Sales calls: when the caller last spoke, what was already nudged, and tool calls still running.
-  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false, callerTurnText = '', lastAssistantEventAt = -Infinity;
+  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false, callerTurnText = '', lastAssistantEventAt = -Infinity, noReplyStage = 0;
   const nudgeLive = (suffix, content) => {
     if (closing || live.socket.readyState !== 1) return;
     sendLiveContext(live, {type: 'session.instructions.append', event_id: `${suffix}_${callId}_${Math.round(performance.now())}`, delegation_id: null, content});
@@ -661,6 +661,21 @@ wss.on('connection', media => {
     listenerFeed?.output(frame);
     if (hangup.shouldHangUp({now: performance.now(), queuedBytes: queue.length, lastSpeechPlaybackAt}))
       return finish('Sophie ended the call after saying goodbye');
+    // Sales: Tinara has opened the call and nothing at all has been heard from the other side. Check once, then close.
+    if (businessConfig?.mode === 'sales-trade' && answeredAt !== undefined && !hangup.pending && toolsPending === 0 && queue.length === 0 &&
+        lastCallerTextAt === -Infinity && lastSpeechPlaybackAt > -Infinity && !closing) {
+      const quiet = performance.now() - lastSpeechPlaybackAt;
+      if (noReplyStage === 0 && quiet >= 8000) {
+        noReplyStage = 1;
+        log('No reply: nothing heard 8s after the opening; checking once.');
+        nudgeLive('noreply_check', 'Nothing has been heard from the other side yet. Say once, briefly: "Hello, can you hear me?"');
+      } else if (noReplyStage === 1 && quiet >= 14000) {
+        noReplyStage = 2;
+        log('No reply: still nothing heard; recording and ending the call.');
+        nudgeLive('noreply_end', 'Still nothing heard. Call record_call_outcome once with response other and a summary that the call was answered but nobody replied, then call end_call without saying more.');
+        setTimeout(() => { if (!closing && !hangup.pending) { hangup.request(performance.now(), SALES_ENDING_MESSAGE); log('No reply: hanging up.'); } }, 12000);
+      }
+    }
     // Sales: the person spoke and Tinara has said nothing for 7 seconds (and no tool is running): prompt her once per turn.
     if (businessConfig?.mode === 'sales-trade' && answeredAt !== undefined && !hangup.pending && toolsPending === 0 && queue.length === 0 &&
         lastCallerTextAt > lastSpeechPlaybackAt && lastCallerTextAt > lastAssistantEventAt && lastCallerTextAt > nudgedForAt && performance.now() - lastCallerTextAt >= 7000) {
