@@ -63,10 +63,16 @@ export class DeepgramVoice extends EventEmitter {
   enqueue(text,epoch){
     const queuedAt=performance.now();this.serial=this.serial.then(()=>this.respond(text,epoch,queuedAt)).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();});
   }
-  async respond(text,epoch,queuedAt=performance.now()){
+  /** A bridge instruction that needs a spoken reply now (silence, no reply, goodbye). Queued like a caller turn. */
+  nudge(content){
+    if(this.closed||typeof content!=='string'||!content)return;
+    const epoch=this.epoch;
+    this.serial=this.serial.then(()=>this.respond(content,epoch,performance.now(),'developer')).catch(error=>{if(!this.closed&&epoch===this.epoch&&error?.name!=='AbortError')this.fail();});
+  }
+  async respond(text,epoch,queuedAt=performance.now(),role='user'){
     if(this.closed)return;
     // Retain every completed caller utterance even if a later utterance superseded its reply.
-    this.input.push({role:'user',content:text});
+    this.input.push({role,content:text});
     if(epoch!==this.epoch)return;
     if(this.input.length>400)throw new Error('History limit');
     this.turnStartedAt=queuedAt;this.prepareSpeech(epoch);

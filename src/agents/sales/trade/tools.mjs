@@ -82,12 +82,21 @@ export function callBriefInstructions(call, available = []) {
 }
 
 /** Tinara's full instructions for one sales call: the fixed safety rules, then the call type and style. */
-export function salesInstructions({available, call}) {
+export function salesInstructions({available, call, planFacts}) {
   const demoOffer = call?.callType === 'demo_followup' ? '' : ` ${DEMO_OFFER_RULE}`;
-  const core = `${TINARA_PERSONA} ${FEATURE_FACTS} ${TINARA_ROUTES} This is an approved sales call. Ask for the intended contact before discussing lead details. If the person is unavailable, end the sales conversation. If they ask not to be called again or confirm a wrong number, call suppress_contact immediately and stop persuasion; if it fails, stop outreach and tell staff to check. ${available.includes('search_sales_knowledge')?KNOWLEDGE_RULE:NO_KNOWLEDGE_RULE}${available.includes('get_plan_facts')?` ${FACTS_RULE}`:''} Do not ask for payment details or passwords. Use the scoped tools only for this lead. Read the current version before writes. Save only confirmed qualification and observed outcomes. ${OUTCOME_RULE} Schedule a follow-up only after explicit agreement, and never claim it is saved before CONFIRMED. An uncertain tool result requires checking the saved record, never inventing success. Keep the conversation brief.${demoOffer}`;
+  const core = `${TINARA_PERSONA} ${FEATURE_FACTS} ${TINARA_ROUTES} This is an approved sales call. Ask for the intended contact before discussing lead details. If the person is unavailable, end the sales conversation. If they ask not to be called again or confirm a wrong number, call suppress_contact immediately and stop persuasion; if it fails, stop outreach and tell staff to check. ${available.includes('search_sales_knowledge')?KNOWLEDGE_RULE:NO_KNOWLEDGE_RULE}${available.includes('get_plan_facts')?` ${FACTS_RULE}`:''} Do not ask for payment details or passwords. Use the scoped tools only for this lead. The call brief is already loaded in these instructions, so never call get_lead_context or get_next_action to start or carry on the conversation; call get_lead_context only right before save_qualification or schedule_follow_up, to read the current version. Save only confirmed qualification and observed outcomes. ${OUTCOME_RULE} Schedule a follow-up only after explicit agreement, and never claim it is saved before CONFIRMED. An uncertain tool result requires checking the saved record, never inventing success. Keep the conversation brief.${demoOffer}`;
   const brief = callBriefInstructions(call, available);
   const scope = `${CAMPAIGN_RULE} ${verifiedRouteInstructions(call)} ${available.includes('stop_recording')?STOP_RECORDING_RULE:NO_STOP_RECORDING_RULE} ${available.includes('request_human_handoff')?HANDOFF_RULE:NO_HANDOFF_RULE} ${BOOKING_TOOLS.every(name => available.includes(name))?BOOKING_RULE:NO_BOOKING_RULE} ${available.includes('send_demo_link')?LINK_RULE:NO_LINK_RULE}`;
-  return brief ? `${core} ${scope} ${brief}` : `${core} ${scope}`;
+  const plans = planFactsInstructions(planFacts, available);
+  return [core, scope, brief, plans].filter(Boolean).join(' ');
+}
+
+/** Plan figures looked up while the call was set up, so a price question needs no lookup mid-call. */
+export function planFactsInstructions(planFacts, available) {
+  if (!available?.includes('get_plan_facts') || !planFacts || !['OK','FOUND'].includes(planFacts.status)) return '';
+  const text = JSON.stringify(planFacts);
+  if (text.length > 3000) return '';
+  return `PLAN FACTS, already looked up from get_plan_facts for this call: ${text}. Answer price, billing period, trial and limit questions straight away from these, quoting the figures exactly, with no lookup and no "let me check". Call get_plan_facts only if these do not answer the question.`;
 }
 
 // The result must be saved during the call: if the person hangs up first, nothing records how it went.
@@ -118,7 +127,6 @@ export async function openTradeSalesSession(config) {
     if(context.status!=='OK'||context.lead?.id!==config.leadId||context.lead?.product!=='trade'||context.lead?.phone!==config.callerNumber)
       throw new Error('Sales lead or outbound number changed.');
     // context.call is the call brief from Command Center; an older backend sends none and the call stays generic.
-    const instructions=salesInstructions({available,call:context.call});
     // Read-only lookups are the slow part of a call. Remember them for this call and warm the two the call always needs.
     const memo=new Map();
     const run=async(name,args)=>decode(await client.callTool({name,arguments:args},undefined,{timeout:40000}));
@@ -129,7 +137,11 @@ export async function openTradeSalesSession(config) {
     };
     const CACHED=['search_sales_knowledge','get_plan_facts'];
     if(available.includes('search_sales_knowledge'))lookup('search_sales_knowledge',{question:OVERVIEW_QUESTION}).catch(()=>{});
-    if(available.includes('get_plan_facts'))lookup('get_plan_facts',{}).catch(()=>{});
+    // Wait briefly for plan figures so they can go straight into the prompt (the phone is still ringing); never hold setup long.
+    const planFacts=available.includes('get_plan_facts')
+      ?await Promise.race([lookup('get_plan_facts',{}).catch(()=>null),new Promise(resolve=>setTimeout(()=>resolve(null),2500))])
+      :null;
+    const instructions=salesInstructions({available,call:context.call,planFacts});
     return {config,profile:{businessId:config.leadId,timezone:context.lead.timezone},close,voiceInstructions:instructions,backendInstructions:instructions,
       greeting:`Introduce yourself as Tinara, an AI assistant from BMS Pro Trade, and ask to speak with ${JSON.stringify(spokenName(config.contactName))}. Do not discuss the lead with anyone else.`,
       tools:available.map(name=>({type:'function',name,description:inventory.get(name).description,parameters:inventory.get(name).inputSchema,strict:false})),

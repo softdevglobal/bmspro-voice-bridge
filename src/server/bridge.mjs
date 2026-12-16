@@ -254,9 +254,11 @@ wss.on('connection', media => {
   const draftTyping = createDraftTypingCue({onPlayback: () => log(`Typing audio: playback started (v4); mode=${safeCode(businessConfig?.mode)}.`)});
   let lastSpeechPlaybackAt = -Infinity, leadSent = false;
   // Sales calls: when the caller last spoke, what was already nudged, and tool calls still running.
-  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false, callerTurnText = '', lastAssistantEventAt = -Infinity, noReplyStage = 0;
+  let lastCallerTextAt = -Infinity, nudgedForAt = -Infinity, toolsPending = 0, goodbyeNudged = false, hangupWhenSaved = false, callerTurnText = '', lastAssistantEventAt = -Infinity, noReplyStage = 0;
   const nudgeLive = (suffix, content) => {
     if (closing || live.socket.readyState !== 1) return;
+    // Deepgram ignores response.create, so it gets the instruction as a turn of its own.
+    if (live instanceof DeepgramVoice) return live.nudge(content);
     sendLiveContext(live, {type: 'session.instructions.append', event_id: `${suffix}_${callId}_${Math.round(performance.now())}`, delegation_id: null, content});
     live.send({type: 'response.create'});
   };
@@ -575,7 +577,8 @@ wss.on('connection', media => {
       }
       // Dialog manager: update progress, then add the current step and next hint for the AI.
       if (allowed && !endCall && !scheduleCallback) dialog?.record(item.name, result);
-      if (allowed && businessConfig?.mode === 'sales-trade' && salesOutcome.record(item.name, result)) {
+      const endWasHeld = allowed && businessConfig?.mode === 'sales-trade' && salesOutcome.record(item.name, result);
+      if (endWasHeld || (allowed && hangupWhenSaved && salesOutcome.saved && !hangup.pending)) {
         hangup.request(performance.now());
         result = {...result, message: SALES_ENDING_MESSAGE};
         log('End call: Sales result saved; hanging up after the goodbye.');
@@ -960,11 +963,11 @@ wss.on('connection', media => {
             hangup.request(performance.now(), SALES_ENDING_MESSAGE);
             log('End call: caller said goodbye; hanging up after the goodbye.');
           } else {
-            // Save the result first, then end. A timer ends the call anyway so it can never get stuck.
-            goodbyeNudged = true;
-            nudgeLive('goodbye_save', 'The person has said goodbye. Call record_call_outcome now with a short factual summary, say one short goodbye, then call end_call.');
+            // The caller's own goodbye turn already reaches Tinara, who saves the result first; hang up as soon as it is saved.
+            // A second prompt here would only make her say goodbye twice. A timer ends the call anyway so it can never get stuck.
+            goodbyeNudged = true; hangupWhenSaved = true;
             setTimeout(() => { if (!closing && !hangup.pending) { hangup.request(performance.now(), SALES_ENDING_MESSAGE); log('End call: caller said goodbye; result not saved in time, hanging up.'); } }, 10000);
-            log('End call: caller said goodbye before the result was saved; asked Tinara to save it first.');
+            log('End call: caller said goodbye before the result was saved; hanging up once it is saved.');
           }
         }
         if (!closing && answeredAt !== undefined && bargeIn.isNewCallerTurn(event)) {
