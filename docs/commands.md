@@ -178,7 +178,6 @@ Call **0359111403**.
 | `BMSPRO_BARGE_IN` | (unset = on) | Sophie stops when the caller talks; `false` turns it off |
 | `BMSPRO_TRANSCRIPTS_ENABLED` | `true` | Writes transcript files |
 | `BMSPRO_BACKEND_REASONING_EFFORT` | (unset = `low`) | How long the backend model thinks before each lookup and answer. Lower is faster. `medium`/`high` if bookings go wrong; `default` = OpenAI's default |
-| `BMSPRO_SALES_REASONING_EFFORT` | (unset = `minimal`) | Same as the backend setting, but for Tinara sales calls only. Lower is faster; `default` = use the backend setting |
 | `BMSPRO_BACKEND_VERBOSITY` | (unset = `low`) | Keeps backend answers short. `default` = OpenAI's default |
 | `BMSPRO_BACKEND_SERVICE_TIER` | (unset = `default`) | `priority` is faster but costs more per token |
 
