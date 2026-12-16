@@ -180,3 +180,9 @@ test('every call type offers the demo when the person is interested, and never i
     assert.doesNotMatch(text,/good question/i,String(callType));
   }
 });
+
+test('a lead name that is an email or not a name is never read out loud',async()=>{
+  const {spokenName}=await import('../src/agents/sales/trade/tools.mjs');
+  assert.equal(spokenName('Priya Sharma'),'Priya Sharma');
+  for(const bad of ['xediba9803@datingbomb.com','','  ',undefined,'Lead 42'])assert.equal(spokenName(bad),'the person who looks after the business',String(bad));
+});
