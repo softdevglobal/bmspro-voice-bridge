@@ -33,6 +33,17 @@ const CLOSING_WORDS = new Set('a all alright and awesome bye byebye care cheers 
 const ENDING_MESSAGE = 'The call will end after your goodbye. Say one short, warm goodbye now (for example "Thanks for calling, have a great day!") and nothing else. If the caller starts speaking again, the hang-up is cancelled and you should help them.';
 
 /**
+ * True when a whole caller phrase is only a farewell ("okay, thank you, bye"). The bridge hangs up on
+ * these itself, so a call never stays open after the person has said goodbye because the agent
+ * did not call end_call (or an earlier hang-up was cancelled).
+ */
+export function isFarewell(phrase) {
+  const words = String(phrase ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  return words.length > 0 && words.length <= 6 && words.every(word => CLOSING_WORDS.has(word)) &&
+    words.some(word => ['bye', 'byebye', 'goodbye'].includes(word));
+}
+
+/**
  * Decides when to hang up after end_call: once Sophie's goodbye has played and
  * a short pause has passed. Falls back to a time limit if no goodbye is heard.
  */

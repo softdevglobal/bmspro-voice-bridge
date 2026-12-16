@@ -67,3 +67,9 @@ test('on a sales call a goodbye back keeps the hang-up, but a real question canc
   wait.request(0);
   assert.equal(wait.callerSaid('wait '), true);
 });
+
+test('isFarewell matches only whole farewell phrases', async () => {
+  const {isFarewell} = await import('../src/agents/end-call.mjs');
+  for (const phrase of ['Okay. Thank you, bye', 'Goodbye', 'Bye', 'Okay, goodbye']) assert.equal(isFarewell(phrase), true, phrase);
+  for (const phrase of ['Hello', 'Okay, goodbye. Hello, can you', 'bye the way how many staff', 'Okay', '', undefined]) assert.equal(isFarewell(phrase), false, String(phrase));
+});

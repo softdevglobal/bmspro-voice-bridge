@@ -13,7 +13,7 @@ import {createInputAudioClock, createPacedAudioTimer} from '../audio/input-audio
 import {createOutputQueueGuard} from '../audio/output-queue-guard.mjs';
 import {createDraftTypingCue, pcmuHasSpeech} from '../audio/draft-typing.mjs'; // typing sound
 import {createBargeInDetector} from '../audio/barge-in.mjs'; // stop Sophie when the caller starts talking
-import {END_CALL_TOOL, END_CALL_VOICE_RULE, END_CALL_BACKEND_RULE, SALES_END_CALL_TOOL, SALES_END_CALL_VOICE_RULE, SALES_END_CALL_BACKEND_RULE, SALES_ENDING_MESSAGE, createHangupController} from '../agents/end-call.mjs'; // Sophie can end the call after a goodbye
+import {END_CALL_TOOL, END_CALL_VOICE_RULE, END_CALL_BACKEND_RULE, SALES_END_CALL_TOOL, SALES_END_CALL_VOICE_RULE, SALES_END_CALL_BACKEND_RULE, SALES_ENDING_MESSAGE, createHangupController, isFarewell} from '../agents/end-call.mjs'; // Sophie can end the call after a goodbye
 import {createCallTranscript} from '../observability/call-transcript.mjs'; // per-call transcript file writer
 import {createCallRecord, sendTradeCallRecord} from '../observability/call-record.mjs'; // call log saved to Trade (Firebase) after hang-up
 import {createOwnerVoiceHandler} from '../agents/trade/trade-owner-voice.mjs';
@@ -915,6 +915,12 @@ wss.on('connection', media => {
         if (businessConfig.mode === 'sales-trade' && event.type === 'session.input_transcript.delta' && typeof event.delta === 'string' &&
             // Deepgram sends whole phrases; GPT Live sends pieces of words with their own spacing.
             hangup.callerSaid(live instanceof DeepgramVoice ? `${event.delta} ` : event.delta)) log('End call: cancelled because the caller kept talking.');
+        // Sales: the person said goodbye but no hang-up is pending (Tinara did not call end_call, or it was cancelled earlier).
+        if (businessConfig.mode === 'sales-trade' && live instanceof DeepgramVoice && !closing && answeredAt !== undefined && !hangup.pending &&
+            event.type === 'session.input_transcript.delta' && isFarewell(event.delta)) {
+          hangup.request(performance.now(), SALES_ENDING_MESSAGE);
+          log('End call: caller said goodbye; hanging up after the goodbye.');
+        }
         if (!closing && answeredAt !== undefined && bargeIn.isNewCallerTurn(event)) {
           interruptPlayback();
           // The caller is still talking after Sophie offered to end the call: stay on the line.
