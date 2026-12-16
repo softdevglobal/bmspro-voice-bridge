@@ -14,6 +14,13 @@ export function spokenText(text) {
     .replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+)/gm, '')
     .replace(/\n{3,}/g, '\n\n').trim();
 }
+/** Drop sound cues the model sometimes writes ("[tongue click]", "(laughs)"); they are not words to say. */
+export function withoutStageDirections(text) {
+  return String(text ?? '')
+    .replace(/\[[^\]\n]{1,40}\]/g, ' ')
+    .replace(/\((?:laughs?|laughing|chuckles?|sighs?|pauses?|smiles?|clears (?:her |his )?throat|tongue click|breathes?|inhales?|exhales?)[^)]{0,20}\)/gi, ' ')
+    .replace(/[ \t]{2,}/g, ' ').replace(/ +([.,!?])/g, '$1').trim();
+}
 export class DeepgramVoice extends EventEmitter {
   constructor(client,{key,greeting,voice,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,transformReply=text=>text,Socket=WebSocket}) {
     super();if(!((encoding==='mulaw'&&sampleRate===8000)||(encoding==='linear16'&&sampleRate===24000)))throw new Error('Unsupported audio format');this.acknowledgeLookups=acknowledgeLookups;this.encoding=encoding;this.sampleRate=sampleRate;this.client=client;this.key=key;this.Socket=Socket;this.greeting=greeting;this.voice=agentVoice(voice);this.transformReply=transformReply;this.callerSpeaking=false;
@@ -108,7 +115,7 @@ export class DeepgramVoice extends EventEmitter {
         });
       }
       if(epoch!==this.epoch||this.closed)return;
-      if(!calls.length){if(response.output_text)await this.speak(this.transformReply(response.output_text),epoch);return;}
+      if(!calls.length){const reply=withoutStageDirections(response.output_text);if(reply)await this.speak(this.transformReply(reply),epoch);return;}
     }
     throw new Error('Tool step limit');
   }

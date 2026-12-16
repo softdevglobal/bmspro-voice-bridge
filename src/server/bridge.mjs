@@ -777,7 +777,9 @@ wss.on('connection', media => {
       let toolsUpdateSent = false, setupFailed = false, callerSpokeBeforeTools = false, dateInstructions;
       const backendPrompt = () => renameAgent([
         businessConfig.mode === 'trade' && !ownerNotificationCall ? renameAgent(CUSTOMER_ACCESS_RULE) : '',
-        renameAgent(businessSession.backendInstructions ?? backendInstructions(businessConfig)), businessConfig.mode === 'sales-trade' ? SALES_END_CALL_BACKEND_RULE : END_CALL_BACKEND_RULE, callAgentName !== 'Sophie' ? `Tool results and older records may say Sophie; that means you. Always call yourself ${callAgentName}.` : '',
+        // Deepgram runs one model with the voice and backend prompts joined; a sales session gives the same text for both, so send it once.
+        !greetFirst && live instanceof DeepgramVoice && businessSession.voiceInstructions && businessSession.backendInstructions === businessSession.voiceInstructions
+          ? '' : renameAgent(businessSession.backendInstructions ?? backendInstructions(businessConfig)), businessConfig.mode === 'sales-trade' ? SALES_END_CALL_BACKEND_RULE : END_CALL_BACKEND_RULE, callAgentName !== 'Sophie' ? `Tool results and older records may say Sophie; that means you. Always call yourself ${callAgentName}.` : '',
         customerOutbound ? CALLBACK_REQUEST_RULE : '',
         businessSession.turnInstructions || '', dateInstructions, dialog?.enforce ? DIALOG_INSTRUCTIONS : '',
       ].join(' '));

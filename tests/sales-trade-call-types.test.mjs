@@ -204,3 +204,11 @@ test('a bridge nudge never starts a second reply while one is already being work
   voice.close();
   assert.equal(voice.nudge('Say hello.'),false);
 });
+
+test('sound cues the model writes are never spoken',async()=>{
+  const {withoutStageDirections}=await import('../src/audio/providers/deepgram.mjs');
+  assert.equal(withoutStageDirections('[tongue click] I can check that now.'),'I can check that now.');
+  assert.equal(withoutStageDirections('Sure (laughs), it is paid.'),'Sure, it is paid.');
+  assert.equal(withoutStageDirections('Plans start at AU$29 (every 28 days).'),'Plans start at AU$29 (every 28 days).');
+  assert.equal(withoutStageDirections('[pause]'),'');
+});
