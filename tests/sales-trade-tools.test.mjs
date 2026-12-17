@@ -125,3 +125,14 @@ test('no memory, or memory without a summary or of the wrong shape, adds nothing
   t.after(()=>session.close());
   assert.doesNotMatch(session.voiceInstructions,/PREVIOUS CONTACT/);
 });
+
+test('a returning lead is not given the intro pitch step, and a new lead still is',()=>{
+  const memory={summary:'Asked for the demo link.',nextStep:'Confirm text or email'};
+  const returning=salesInstructions({available:[...SALES_TRADE_TOOLS],call:{callType:'callback',conversationStyle:'direct',memory}});
+  assert.match(returning,/do NOT explain what BMS Pro Trade does/);
+  assert.doesNotMatch(returning,/say what BMS Pro Trade does and how it helps them/);
+  assert.ok(returning.indexOf('PREVIOUS CONTACT')<returning.indexOf('Call order:'),'notes come before the call order');
+  const fresh=salesInstructions({available:[...SALES_TRADE_TOOLS],call:{callType:'intro',conversationStyle:'direct'}});
+  assert.match(fresh,/say what BMS Pro Trade does and how it helps them/);
+  assert.doesNotMatch(fresh,/PREVIOUS CONTACT|do NOT explain/);
+});
