@@ -2,7 +2,8 @@
   "scripts": {
     "start": "node --env-file=.env bridge.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check-mcp": "node --env-file=.env scripts/check-mcp.mjs"
+    "check-mcp": "node --env-file=.env scripts/check-mcp.mjs",
+    "export:call-script-defaults": "node scripts/export-call-script-defaults.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",

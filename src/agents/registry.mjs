@@ -28,7 +28,7 @@ const speak = (sentence, name='Sophie') =>
 /** The fixed opening line the agent must say for this mode. */
 export function openingGreeting(config) {
   if (config.mode === 'sales-trade')
-    return speak(salesGreeting({contactName: config.contactName, callType: config.callType}), 'Tinara');
+    return speak(salesGreeting({contactName: config.contactName, callType: config.callType, script: config.script}), 'Tinara');
   if (config.mode === 'onboarding')
     return speak(
       'Hi, thanks for calling BMS Pro. My name is Sophie, your AI assistant. Shall we get your business set up?',

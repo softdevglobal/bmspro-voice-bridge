@@ -413,7 +413,7 @@ wss.on('connection', media => {
     log(`Connecting speech provider: ${deepgram ? 'deepgram-au' : 'gpt-live'}.`);
     live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, voice:selectedVoice, acknowledgeLookups:true,
         greeting: (outbound?.purpose === 'sales_trade'
-          ? salesGreeting({contactName: outbound.contactName, callType: outbound.callType})
+          ? salesGreeting({contactName: outbound.contactName, callType: outbound.callType, script: outbound.script})
           : !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? OWNER_INBOUND_GREETING
           : outbound?.purpose === 'owner_notification'
           ? ownerPhoneGreeting(outbound.customerName)
@@ -747,7 +747,7 @@ wss.on('connection', media => {
       // Optional: the dialplan may pass the caller's number as BMS_CALLER_ID.
       activeCallerNumber = outbound?.number ?? variables?.BMS_CALLER_ID ?? variables?.__BMS_CALLER_ID ?? null;
       businessConfig = {...businessConfig, callerNumber: activeCallerNumber,
-        ...(outbound?.purpose==='sales_trade'?{leadId:outbound.leadId,contactName:outbound.contactName,callType:outbound.callType}:{} )};
+        ...(outbound?.purpose==='sales_trade'?{leadId:outbound.leadId,contactName:outbound.contactName,callType:outbound.callType,script:outbound.script}:{} )};
       if (!outbound && businessConfig.mode === 'trade') {
         businessConfig.phoneCallerAccess = await recognizePhoneCaller(businessConfig, activeCallerNumber);
         if (closing) return;

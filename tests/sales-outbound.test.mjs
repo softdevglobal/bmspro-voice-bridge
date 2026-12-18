@@ -185,3 +185,50 @@ test('without approval to record, the bridge keeps no recording details and only
     assert.equal((await (await serve(t,{receiptsFile:file,now:()=>clock,dial:async()=>'ANSWERED'})).status(input.id)).code,404,'gone after a day');
   }
 });
+
+// ---- editable call scripts: only the short opening travels in the dial request ------------------------------------------------
+
+const SCRIPT={version:5,opening:'Hello, Tinara here, an AI assistant from BMS Pro Trade{callbackPhrase}. {ask}',askForContact:true};
+async function dialWith(t,{flag,script,includeScript=true}){
+  let mediaToken;
+  const service=createTradeSalesOutbound({env:{...env,...(flag?{SALES_CALL_SCRIPTS_ENABLED:'true'}:{})},backendUrl:'https://example.com/api',hasCapacity:()=>true,receiptsFile:receiptsPath(),
+    dial:async args=>{mediaToken=args.token;return 'ANSWERED';}});
+  const server=http.createServer((req,res)=>service.handle(req,res));
+  server.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+  const body={...input,callType:'callback',...(includeScript?{script}:{})};
+  const response=await fetch(`http://127.0.0.1:${server.address().port}`,{method:'POST',headers:{authorization:`Bearer ${secret}`,'content-type':'application/json'},body:JSON.stringify(body)});
+  return {status:response.status,body:await response.json(),ticket:service.take(mediaToken)};
+}
+
+test('a valid script is kept with the call and reported as applied',async t=>{
+  const result=await dialWith(t,{flag:true,script:SCRIPT});
+  assert.equal(result.status,200);
+  assert.deepEqual(result.body,{status:'ANSWERED',scriptApplied:true});
+  assert.deepEqual(result.ticket.script,{version:5,opening:SCRIPT.opening,askForContact:true});
+  assert.equal(result.ticket.callType,'callback');
+});
+
+test('an invalid script is dropped and reported as not applied; the call still goes ahead',async t=>{
+  for(const script of [{version:1,opening:'Hi there, nothing about AI'},{version:1,opening:'Tinara, an AI from BMS Pro Trade "quoted" {ask}'},'nonsense',[],{opening:5}]){
+    const result=await dialWith(t,{flag:true,script});
+    assert.equal(result.status,200);
+    assert.deepEqual(result.body,{status:'ANSWERED',scriptApplied:false});
+    assert.equal(result.ticket.script,null);
+    assert.equal(result.ticket.purpose,'sales_trade');
+  }
+});
+
+test('with the flag off a script is ignored and reported as not applied',async t=>{
+  const result=await dialWith(t,{flag:false,script:SCRIPT});
+  assert.deepEqual(result.body,{status:'ANSWERED',scriptApplied:false});
+  assert.equal(result.ticket.script,null);
+});
+
+test('without a script the dial answer has no scriptApplied, exactly as before',async t=>{
+  for(const flag of [true,false]){
+    const result=await dialWith(t,{flag,includeScript:false});
+    assert.deepEqual(result.body,{status:'ANSWERED'});
+    assert.equal(result.ticket.script,null);
+  }
+});

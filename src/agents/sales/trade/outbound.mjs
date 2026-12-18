@@ -3,6 +3,7 @@ import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {originate} from '../../trade/trade-sophie-callback.mjs';
 import {knownSalesCallType} from './greeting.mjs';
+import {parseScript, scriptsEnabled} from './call-script.mjs';
 
 const RECEIPT_TTL_MS = 24 * 60 * 60_000;
 const ID = /^[a-f0-9]{64}$/;
@@ -152,15 +153,19 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
       dialing = true;
       const attempt = (async () => {
         const token = randomBytes(24).toString('hex');
+        // Only the short opening travels in the dial request (this endpoint accepts at most 4096 bytes). Re-checked here; invalid or off means the standard greeting.
+        const script = scriptsEnabled(env) ? parseScript(body.script) : null;
         media.set(token, {purpose:'sales_trade', route:{mode:'sales-trade', url:url.toString(), token:body.scopeToken, did:callerId}, number:body.number,
           leadId:body.leadId, callId:body.callId, attemptId:body.id, contactName:body.contactName,
           // Optional and never trusted as free text: only a known call type is kept, anything else means the standard greeting.
-          callType:knownSalesCallType(body.callType)});
+          callType:knownSalesCallType(body.callType),
+          script});
         setTimeout(() => media.delete(token), 45_000).unref();
         let code;
         const status = await dial({username, secret:amiSecret, number:body.number.slice(1), did:callerId, token, prefix, report:value => { code = value; }});
         if (status === 'FAILED' || status === 'NO_ANSWER') media.delete(token);
-        return {status, code};
+        // Only reported when the backend sent a script: true when it was accepted, false when it was rejected or switched off (then the standard greeting is used).
+        return body.script === undefined ? {status, code} : {status, code, scriptApplied:Boolean(script)};
       })().catch(() => ({status:'UNKNOWN', code:'SALES_DIAL_UNVERIFIED'})).then(result => {
         // Kept in memory even if the file cannot be written; the dial's answer still goes back to the worker.
         receipts.set(body.id, {...receipt, ...receipts.get(body.id), status:result.status, code:result.code ?? null});
