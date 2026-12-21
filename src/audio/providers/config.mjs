@@ -13,6 +13,7 @@ export async function loadAudioProviderConfig(env=process.env) {
   if(!key||/[\r\n]/.test(key))throw new Error('Inject DEEPGRAM_API_KEY from the secret manager.');
   return {provider,dids:dids===null?null:new Set(dids),key};
 }
-export const useDeepgram=(config,route)=>config.provider==='deepgram'&&route?.mode==='trade'&&
-  typeof route.did==='string'&&/^\d{6,15}$/.test(route.did)&&
-  (config.dids===null||config.dids.has(route.did));
+export const useDeepgram=(config,route)=>config.provider==='deepgram'&&
+  (route?.mode==='sales-trade'||route?.mode==='sales-trade-unknown'||
+    (route?.mode==='trade'&&typeof route.did==='string'&&/^\d{6,15}$/.test(route.did)&&
+      (config.dids===null||config.dids.has(route.did))));

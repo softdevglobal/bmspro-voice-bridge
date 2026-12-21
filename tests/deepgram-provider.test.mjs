@@ -26,6 +26,9 @@ test('default route and non-Trade routes remain GPT Live; secret required only f
   assert.equal(useDeepgram(config,{mode:'trade',did:'0359111403'}),true);
   assert.equal(useDeepgram(config,{mode:'trade',did:'0359111404'}),false);
   assert.equal(useDeepgram(config,{mode:'pink',did:'0359111403'}),false);
+  assert.equal(useDeepgram(config,{mode:'sales-trade',did:'0359111450'}),true);
+  assert.equal(useDeepgram(config,{mode:'sales-trade',did:'61359111450'}),true);
+  assert.equal(useDeepgram(config,{mode:'sales-trade-unknown',did:'0359111450'}),true);
 });
 test('AU recognition/synthesis share PCMU and privacy flags; audio uses existing bridge events',async()=>{
   const {voice,events,asr}=await setup();
