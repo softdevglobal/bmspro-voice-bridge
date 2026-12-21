@@ -415,7 +415,7 @@ wss.on('connection', media => {
     log(`Connecting speech provider: ${deepgram ? 'deepgram-au' : 'gpt-live'}.`);
     live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, voice:selectedVoice, acknowledgeLookups:true,
         greeting: (businessConfig.mode === 'sales-trade' && businessConfig.inbound
-          ? 'Hi, thanks for calling BMS Pro Trade. My name is Tinara, the AI sales assistant. May I have your name and business?'
+          ? `Hi, thanks for calling BMS Pro Trade. My name is Tinara, the AI sales assistant. Is this ${businessConfig.contactName || 'the contact'} from ${businessConfig.businessName || 'the business'}?`
           : businessConfig.mode === 'sales-trade-unknown'
           ? 'Hi, thanks for calling BMS Pro Trade. My name is Tinara, the AI sales assistant. How can I help?'
           : outbound?.purpose === 'sales_trade'
