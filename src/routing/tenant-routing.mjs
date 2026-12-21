@@ -15,6 +15,16 @@ export function loadTenantRoutes(env = process.env) {
     BMSPRO_MCP_SECRET: env.BMSPRO_BRIDGE_SECRET,
     BMSPRO_EXPECTED_DID: undefined,
   });
+  const salesDid = env.BMSPRO_SALES_TRADE_INBOUND_DID?.trim() || '';
+  if (salesDid && !/^\d{6,15}$/.test(salesDid)) throw new Error('BMSPRO_SALES_TRADE_INBOUND_DID must contain 6-15 digits.');
+  const salesSecret = env.BMSPRO_SALES_TRADE_CONTROL_SECRET?.trim() || '';
+  if (salesDid && salesSecret.length < 32) throw new Error('Inbound Sales requires BMSPRO_SALES_TRADE_CONTROL_SECRET.');
+  const salesUrl = new URL(env.BMSPRO_SALES_TRADE_MCP_URL?.trim() || config.url);
+  if (salesDid && (salesUrl.username || salesUrl.password || salesUrl.search || salesUrl.hash ||
+      (salesUrl.protocol !== 'https:' && !(salesUrl.protocol === 'http:' &&
+        ['localhost','127.0.0.1','[::1]'].includes(salesUrl.hostname) && env.BMSPRO_ALLOW_HTTP_FOR_LOCAL_TEST === 'true'))))
+    throw new Error('Inbound Sales endpoint must use HTTPS or explicitly enabled loopback HTTP.');
+  salesUrl.pathname = '/api/ai/mcp/sales/trade/inbound';
   // Will hold the list of onboarding phone numbers (DIDs).
   let dids;
   // Parse the onboarding DID list from JSON; use an empty list if the variable is not set.
@@ -32,6 +42,8 @@ export function loadTenantRoutes(env = process.env) {
     new Set(dids).size !== dids.length
   )
     throw new Error('Use unique 6-15 digit numbers in BMSPRO_ONBOARDING_DIDS_JSON.');
+  if (salesDid && dids.includes(salesDid))
+    throw new Error('The Sales inbound DID must be separate from onboarding DIDs.');
   // Trade (shared backend) endpoint: same host as the shared backend, Blue API path.
   const tradeUrl = new URL(config.url);
   tradeUrl.pathname = '/api/bms-blue/ai/mcp/';
@@ -122,6 +134,7 @@ export function loadTenantRoutes(env = process.env) {
   // Return everything the bridge needs for routing, frozen so it cannot be changed later.
   return Object.freeze({
     config: Object.freeze(config),
+    salesInbound: salesDid ? Object.freeze({did: salesDid, url: salesUrl.toString(), secret: salesSecret}) : null,
     onboarding,
     trade,
     directTrade,

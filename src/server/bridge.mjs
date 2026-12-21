@@ -8,7 +8,7 @@ import {voiceInstructions, backendInstructions} from '../agents/black/business-t
 import {salesGreeting} from '../agents/sales/trade/greeting.mjs';
 import {openAgentSession, openingGreeting} from '../agents/registry.mjs'; // mode -> agent session (Black, Trade, Pink, onboarding) and greeting
 import {createDialogManager, dialogModeFromEnv, DIALOG_INSTRUCTIONS} from '../dialog/dialog-manager.mjs'; // per-call conversation steps and write gates
-import {loadTenantRoutes, resolveConfigForDid, resolveMediaStartRoute} from '../routing/tenant-routing.mjs'; // dialled number (DID) business routing
+import {loadTenantRoutes, resolveConfigForDid, resolveMediaStartRoute, didForMediaStart} from '../routing/tenant-routing.mjs'; // dialled number (DID) business routing
 import {createInputAudioClock, createPacedAudioTimer} from '../audio/input-audio.mjs'; // paced audio send/receive timers
 import {createOutputQueueGuard} from '../audio/output-queue-guard.mjs';
 import {createDraftTypingCue, pcmuHasSpeech} from '../audio/draft-typing.mjs'; // typing sound
@@ -22,6 +22,7 @@ import {loadLiveJoin} from '../agents/trade/trade-live-join.mjs';
 import {loadOwnerHandoff, ownerHandoffReadiness, redirectToOwner} from '../agents/trade/trade-owner-handoff.mjs';
 import {createSophieCallback} from '../agents/trade/trade-sophie-callback.mjs';
 import {createTradeSalesOutbound} from '../agents/sales/trade/outbound.mjs';
+import {resolveSalesInbound} from '../agents/sales/trade/inbound.mjs';
 import {createSalesOutcomeGuard} from '../agents/sales/trade/tools.mjs';
 import {sendLiveContext} from '../agents/live-context.mjs';
 import {ownerInspectionNotificationInstructions,ownerPhoneGreeting} from '../agents/trade/trade-owner-notification.mjs';
@@ -405,14 +406,19 @@ wss.on('connection', media => {
   const connectVoice = () => {
     const deepgram = useDeepgram(audioProviderConfig, businessConfig);
     const selectedName = businessConfig.mode === 'trade'
-      ? agentName(businessConfig.discoveredProfile?.agentName ?? businessConfig.agentName) : 'Sophie';
+      ? agentName(businessConfig.discoveredProfile?.agentName ?? businessConfig.agentName)
+      : businessConfig.mode === 'sales-trade' || businessConfig.mode === 'sales-trade-unknown' ? 'Tinara' : 'Sophie';
     const selectedVoice = businessConfig.mode === 'trade'
       ? agentVoice(businessConfig.discoveredProfile?.agentVoice ?? businessConfig.agentVoice) : undefined;
     if (businessConfig.mode === 'trade') log(`Agent identity: source=${businessConfig.discoveredProfile?.agentName && businessConfig.discoveredProfile?.agentVoice ? 'discovery' : businessConfig.agentName && businessConfig.agentVoice ? 'profile' : 'default'} name=${selectedName} voice=${selectedVoice}`);
     outputQueueGuard=createOutputQueueGuard({deepgram});
     log(`Connecting speech provider: ${deepgram ? 'deepgram-au' : 'gpt-live'}.`);
     live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, voice:selectedVoice, acknowledgeLookups:true,
-        greeting: (outbound?.purpose === 'sales_trade'
+        greeting: (businessConfig.mode === 'sales-trade' && businessConfig.inbound
+          ? 'Hi, thanks for calling BMS Pro Trade. My name is Tinara, the AI sales assistant. May I have your name and business?'
+          : businessConfig.mode === 'sales-trade-unknown'
+          ? 'Hi, thanks for calling BMS Pro Trade. My name is Tinara, the AI sales assistant. How can I help?'
+          : outbound?.purpose === 'sales_trade'
           ? salesGreeting({contactName: outbound.contactName, callType: outbound.callType, script: outbound.script})
           : !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? OWNER_INBOUND_GREETING
           : outbound?.purpose === 'owner_notification'
@@ -715,6 +721,7 @@ wss.on('connection', media => {
 
  // ---- Step 1: work out which business/mode this phone number belongs to ----
       const variables = event.channel_variables;
+      const inboundCallerNumber = variables?.BMS_CALLER_ID ?? variables?._BMS_CALLER_ID ?? variables?.__BMS_CALLER_ID;
       const callbackToken = variables?.BMS_CALLBACK_TOKEN ?? variables?._BMS_CALLBACK_TOKEN ?? variables?.__BMS_CALLBACK_TOKEN;
       outbound = callbackToken ? sophieCallback?.take(callbackToken) ?? salesOutbound?.take(callbackToken) : undefined;
       if (outbound?.purpose === 'sales_trade') salesOutbound?.mediaStarted(outbound.attemptId, outbound.callId);
@@ -726,7 +733,19 @@ wss.on('connection', media => {
       const customerOutbound=!!outbound&&!ownerNotificationCall&&!quotationCall&&outbound.purpose!=='sales_trade';
       if (outbound) callRecord.callback(outbound.attemptId,ownerCall||ownerNotificationCall,quotationCall);
       if (callbackToken && !outbound) return finish('invalid callback media token');
-      try { businessConfig = outbound?.route ?? await resolveMediaStartRoute(event, tenantRoutes); }
+      try {
+        if (outbound) businessConfig = outbound.route;
+        else if (tenantRoutes.salesInbound && didForMediaStart(event) === tenantRoutes.salesInbound.did) {
+          const inbound = await resolveSalesInbound(tenantRoutes.salesInbound,
+            inboundCallerNumber, callId).catch(() => {
+              log('Sales inbound lookup unavailable; answering without lead context.');
+              return {status:'UNAVAILABLE'};
+            });
+          log(`Sales inbound lookup: status=${inbound.status} callerId=${inboundCallerNumber ? 'provided' : 'missing'}`);
+          businessConfig = inbound.status === 'MATCHED' ? inbound.config
+            : {mode:'sales-trade-unknown', did:tenantRoutes.salesInbound.did, inboundStatus:inbound.status};
+        } else businessConfig = await resolveMediaStartRoute(event, tenantRoutes);
+      }
       catch (error) {
         const message = error instanceof Error ? error.message : '';
         const httpStatus = /^Backend DID routing lookup failed \(HTTP (\d{3})\)\.$/.exec(message)?.[1];
@@ -745,8 +764,9 @@ wss.on('connection', media => {
       log(`DID route ready: durationMs=${Math.round(performance.now() - routingStartedAt)}`);
       activityConfig = businessConfig;
       // Optional: the dialplan may pass the caller's number as BMS_CALLER_ID.
-      activeCallerNumber = outbound?.number ?? variables?.BMS_CALLER_ID ?? variables?.__BMS_CALLER_ID ?? null;
-      businessConfig = {...businessConfig, callerNumber: activeCallerNumber,
+      activeCallerNumber = outbound?.number ?? inboundCallerNumber ?? null;
+      businessConfig = {...businessConfig, callerNumber: businessConfig.mode === 'sales-trade' && businessConfig.inbound
+        ? businessConfig.callerNumber : activeCallerNumber,
         ...(outbound?.purpose==='sales_trade'?{leadId:outbound.leadId,contactName:outbound.contactName,callType:outbound.callType,script:outbound.script}:{} )};
       if (!outbound && businessConfig.mode === 'trade') {
         businessConfig.phoneCallerAccess = await recognizePhoneCaller(businessConfig, activeCallerNumber);
@@ -875,7 +895,7 @@ wss.on('connection', media => {
       }
 
          // ---- Step 3: pick the fixed Sophie greeting for this mode ---- 
-      const greeting = renameAgent(outbound?.purpose==='sales_trade'
+      const greeting = renameAgent(businessConfig.mode==='sales-trade'
         ? businessSession.greeting
         : focusedOutbound
         ? ownerNotificationCall ? `Say exactly: ${ownerPhoneGreeting(outbound.customerName)} Then listen. Keep the reason private until they confirm they can speak.` : ownerCall ? `Say this greeting, then listen: ${ownerRequestedCallGreeting(outbound,discoveredProfile?.businessName || businessConfig.businessName)}` : 'Introduce yourself and ask to speak with the intended contact. Keep the reason for the call private until they confirm.'
@@ -904,7 +924,7 @@ wss.on('connection', media => {
               : renameAgent(businessSession.voiceInstructions ?? voiceInstructions(businessConfig)),
             businessConfig.mode === 'trade' && !ownerNotificationCall ? renameAgent(CUSTOMER_ACCESS_RULE) : '',
             !outbound && isOwnerCandidate(businessConfig.phoneCallerAccess) ? renameAgent(phoneAccessInstructions(businessConfig.phoneCallerAccess)) : '',
-            outbound?.purpose === 'sales_trade' ? 'Your name is Tinara. Always call yourself Tinara.' : renameAgent(ownerNotificationCall ? 'Your name is Sophie. Use the supplied personal owner greeting. Do not introduce yourself as the AI receptionist or repeat the business name. If asked whether you are AI, answer honestly.' : 'Your name is Sophie. Identify yourself as Sophie, the AI assistant, in the opening greeting. For onboarding, you are Sophie from BMS Pro helping with business setup; do not ask the caller to choose an AI receptionist name.'),
+            businessConfig.mode === 'sales-trade' || businessConfig.mode === 'sales-trade-unknown' ? 'Your name is Tinara. Always call yourself Tinara.' : renameAgent(ownerNotificationCall ? 'Your name is Sophie. Use the supplied personal owner greeting. Do not introduce yourself as the AI receptionist or repeat the business name. If asked whether you are AI, answer honestly.' : 'Your name is Sophie. Identify yourself as Sophie, the AI assistant, in the opening greeting. For onboarding, you are Sophie from BMS Pro helping with business setup; do not ask the caller to choose an AI receptionist name.'),
             callAgentName !== 'Sophie' ? `Tool results and older records may say Sophie; that means you. Always call yourself ${callAgentName}.` : '',
             outbound && !invoiceCall ? 'Ask if now is a good time. If they decline without asking for a callback, thank them and end the call. Keep customer information private on voicemail or with the wrong person.' : '',
             customerOutbound ? CALLBACK_REQUEST_RULE : '',
