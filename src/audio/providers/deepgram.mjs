@@ -2,6 +2,30 @@
 import {EventEmitter} from 'node:events';
 import {WebSocket} from 'ws';
 import {agentVoice} from '../../agents/trade/agent-identity.mjs';
+import {salesGreeting} from '../../agents/sales/trade/greeting.mjs';
+
+// Outbound Asterisk media starts only after the customer answers. Render the
+// fixed opening before dial so that call setup never waits for TTS.
+export async function prepareSalesGreetingAudio(route,{key,Socket=WebSocket,timeoutMs=8000}={}) {
+  const text=salesGreeting(route);
+  const url=new URL('wss://api.au.deepgram.com/v1/speak');
+  url.search=new URLSearchParams({encoding:'mulaw',sample_rate:'8000',mip_opt_out:'true',model:agentVoice()}).toString();
+  const ws=new Socket(url,{headers:{Authorization:`Token ${key}`},handshakeTimeout:timeoutMs,maxPayload:2*1024*1024});
+  return await new Promise((resolve,reject)=>{
+    const chunks=[];let size=0;let done=false;
+    const finish=(error,audio)=>{if(done)return;done=true;clearTimeout(timer);ws.terminate();error?reject(error):resolve(audio);};
+    const timer=setTimeout(()=>finish(new Error('Sales greeting synthesis timed out')),timeoutMs);
+    ws.on('open',()=>{ws.send(JSON.stringify({type:'Speak',text}));ws.send(JSON.stringify({type:'Flush'}));});
+    ws.on('message',(data,binary)=>{
+      if(binary){size+=data.length;if(size>160000)return finish(new Error('Sales greeting audio too large'));chunks.push(Buffer.from(data));return;}
+      try{const event=JSON.parse(data.toString());if(event.type==='Error')return finish(new Error('Sales greeting synthesis failed'));
+        if(event.type==='Flushed')return size?finish(null,Buffer.concat(chunks)):finish(new Error('Sales greeting audio empty'));}
+      catch(error){finish(error);}
+    });
+    ws.on('error',error=>finish(error));
+    ws.on('close',()=>finish(new Error('Sales greeting connection closed')));
+  });
+}
 /** Keep display formatting out of TTS; preserve the answer's words and numbers. */
 export function spokenText(text) {
   return text
@@ -22,9 +46,9 @@ export function withoutStageDirections(text) {
     .replace(/[ \t]{2,}/g, ' ').replace(/ +([.,!?])/g, '$1').trim();
 }
 export class DeepgramVoice extends EventEmitter {
-  constructor(client,{key,greeting,voice,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,transformReply=text=>text,Socket=WebSocket}) {
+  constructor(client,{key,greeting,greetingAudio,voice,encoding='mulaw',sampleRate=8000,acknowledgeLookups=false,transformReply=text=>text,Socket=WebSocket}) {
     super();if(!((encoding==='mulaw'&&sampleRate===8000)||(encoding==='linear16'&&sampleRate===24000)))throw new Error('Unsupported audio format');this.acknowledgeLookups=acknowledgeLookups;this.encoding=encoding;this.sampleRate=sampleRate;this.client=client;this.key=key;this.Socket=Socket;this.greeting=greeting;this.voice=agentVoice(voice);this.transformReply=transformReply;this.callerSpeaking=false;
-    this.socket=new EventEmitter();this.socket.readyState=0;
+    this.greetingAudio=greetingAudio;this.socket=new EventEmitter();this.socket.readyState=0;
     this.socket.platformSocket={bufferedAmount:0,terminate:()=>this.close()};
     this.input=[];this.parts=[];this.epoch=0;this.serial=Promise.resolve();this.pending=new Map();this.connections=new Set();this.started=Date.now();this.greeted=false;
     queueMicrotask(()=>{if(!this.closed){this.socket.readyState=1;this.socket.emit('open');}});
@@ -45,6 +69,9 @@ export class DeepgramVoice extends EventEmitter {
   async start(session){
     this.session=session;this.backend=session.delegation.responses;
     this.instructions=session.instructions||'';
+    // The fixed greeting needs synthesis immediately; overlap its connection
+    // with recognition instead of opening them one after the other.
+    if(!this.greetingAudio)void this.prepareSpeech(this.epoch);
     this.asr=await this.open('listen',{model:'nova-3',language:'en-AU',channels:'1',interim_results:'true',vad_events:'true',endpointing:'300',utterance_end_ms:'1000'},(data,binary)=>{
       if(binary)return;const event=JSON.parse(data.toString());
       if(event.type==='Error')return this.fail();
@@ -179,7 +206,9 @@ export class DeepgramVoice extends EventEmitter {
     if(event.type==='session.instructions.append'){this.instructions+=' '+event.content;return;}
     if(event.type==='session.commentary.append'){
       // Live receives split context chunks. Accumulate the seeded full greeting only once.
-      if(!this.greeted){this.greeted=true;if(this.greeting){this.input.push({role:'assistant',content:this.greeting});void this.speak(this.greeting,this.epoch).catch(()=>this.fail());return;}const greeting=this.session.input?.[0]?.content?.[0]?.text||event.content;this.enqueue(greeting,this.epoch);}return;
+      if(!this.greeted){this.greeted=true;if(this.greeting){this.input.push({role:'assistant',content:this.greeting});
+        if(this.greetingAudio?.length){this.event('session.output_transcript.delta',{delta:this.greeting});this.event('session.output_audio.delta',{delta:this.greetingAudio.toString('base64')});this.event('session.synthesis.done');this.greetingAudio=null;return;}
+        void this.speak(this.greeting,this.epoch).catch(()=>this.fail());return;}const greeting=this.session.input?.[0]?.content?.[0]?.text||event.content;this.enqueue(greeting,this.epoch);}return;
     }
     if(event.type==='session.input_audio.append'){
       if(this.asr?.readyState===1){if(this.asr.bufferedAmount>64000)return this.fail();this.asr.send(Buffer.from(event.audio,'base64'));}return;

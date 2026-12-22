@@ -44,6 +44,37 @@ test('Sales MCP can use a separate loopback Command Center tunnel',()=>{
   assert.ok(service);
   assert.throws(()=>createTradeSalesOutbound({env:{...env,BMSPRO_ALLOW_HTTP_FOR_LOCAL_TEST:'false'},backendUrl:'https://example.com/api',hasCapacity:()=>true}),/Sales MCP URL/);
 });
+test('Sales MCP is ready before dial and a rejected token never rings the customer',async t=>{
+  const order=[];
+  const prepared={close:async()=>order.push('close')};
+  const first=await serve(t,{receiptsFile:receiptsPath(),prepareSession:async route=>{
+    order.push('prepare');assert.equal(route.callerNumber,input.number);return prepared;
+  },dial:async()=>{order.push('dial');return 'NO_ANSWER';}});
+  assert.equal((await (await first.send(input)).json()).status,'NO_ANSWER');
+  assert.deepEqual(order,['prepare','dial','close']);
+  let dialled=false;
+  const second=await serve(t,{receiptsFile:receiptsPath(),prepareSession:async()=>{throw new Error('MCP 401');},
+    dial:async()=>{dialled=true;return 'ANSWERED';}});
+  const response=await (await second.send({...input,id:'c'.repeat(64)})).json();
+  assert.deepEqual(response,{status:'FAILED',code:'SALES_MCP_UNAVAILABLE'});
+  assert.equal(dialled,false);
+});
+test('Sales opening audio is prepared before dialing and carried into the answered media call',async t=>{
+  const order=[];let token;
+  const audio=Buffer.from([0x11,0x22]);
+  const service=createTradeSalesOutbound({env,backendUrl:'https://example.com/api',hasCapacity:()=>true,
+    receiptsFile:receiptsPath(),prepareSession:async()=>({close:async()=>{}}),
+    prepareGreeting:async route=>{order.push('greeting');assert.equal(route.contactName,input.contactName);return audio;},
+    dial:async args=>{order.push('dial');token=args.token;return 'ANSWERED';}});
+  const server=http.createServer((req,res)=>service.handle(req,res));
+  server.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+  const response=await fetch(`http://127.0.0.1:${server.address().port}`,{method:'POST',
+    headers:{authorization:`Bearer ${secret}`,'content-type':'application/json'},body:JSON.stringify(input)});
+  assert.equal((await response.json()).status,'ANSWERED');
+  assert.deepEqual(order,['greeting','dial']);
+  assert.deepEqual(service.take(token).preparedGreetingAudio,audio);
+});
 
 const env={BMSPRO_SALES_TRADE_OUTBOUND_ENABLED:'true',BMSPRO_SALES_TRADE_CONTROL_SECRET:secret,
   BMSPRO_SALES_TRADE_CALLER_ID:'61400000001',BMSPRO_CALLBACK_AMI_USER:'ami',BMSPRO_CALLBACK_AMI_SECRET:'ami-secret'};
