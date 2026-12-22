@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
-import {DeepgramVoice} from '../src/audio/providers/deepgram.mjs';
+import {DeepgramVoice,prepareSalesGreetingAudio} from '../src/audio/providers/deepgram.mjs';
 import {loadAudioProviderConfig,useDeepgram} from '../src/audio/providers/config.mjs';
 class Socket extends EventEmitter {
   static all=[];
@@ -139,6 +139,27 @@ test('configured greeting speaks first without Luna or caller input; bare VAD ca
     assert.ok(voice.tts);assert.equal(requests,0);
     assert.ok(voice.tts.sent.some(x=>typeof x==='string'&&JSON.parse(x).text?.includes('Tenant A')));
     const epoch=voice.epoch;voice.asr.message({type:'SpeechStarted'});assert.equal(voice.epoch,epoch);assert.equal(voice.tts.readyState,1);assert.equal(errors.length,0);
+  }finally{voice.close();}
+});
+test('prepared Sales opening is synthesized before dial and played without a second TTS request',async()=>{
+  const route={contactName:'Test Contact',callType:'intro'};
+  const pending=prepareSalesGreetingAudio(route,{key:'fixture',Socket});
+  await tick();
+  const preflight=Socket.all.at(-1);
+  assert.match(JSON.parse(preflight.sent[0]).text,/Test Contact/);
+  preflight.message([0x11,0x22],true);preflight.message({type:'Flushed'});
+  const audio=await pending;
+  assert.deepEqual(audio,Buffer.from([0x11,0x22]));
+  const voice=new DeepgramVoice({responses:{create:async()=>{throw new Error('Unexpected model greeting');}}},
+    {key:'fixture',Socket,greeting:'Hi, this is Tinara.',greetingAudio:audio});
+  const events=[];voice.on('event',event=>events.push(event));
+  try{
+    await once(voice.socket,'open');
+    voice.send({type:'session.start',session:{instructions:'rules',delegation:{responses:{tools:[]}}}});await tick();
+    voice.send({type:'session.commentary.append',content:'greet'});
+    assert.deepEqual(Buffer.from(events.find(event=>event.type==='session.output_audio.delta').delta,'base64'),audio);
+    assert.equal(voice.input[0].content,'Hi, this is Tinara.');
+    assert.equal(Socket.all.filter(ws=>ws.url.pathname==='/v1/speak').at(-1),preflight);
   }finally{voice.close();}
 });
 

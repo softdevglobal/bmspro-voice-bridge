@@ -6,6 +6,7 @@ import { LiveWS } from 'openai/resources/live/ws'; // OpenAI Live (realtime voic
 import { WebSocket, WebSocketServer } from 'ws'; // WebSocket client (shadow ASR) and server (Asterisk)
 import {voiceInstructions, backendInstructions} from '../agents/black/business-tools.mjs'; // default Black prompts
 import {salesGreeting} from '../agents/sales/trade/greeting.mjs';
+import {prepareSalesGreetingAudio} from '../audio/providers/deepgram.mjs';
 import {openAgentSession, openingGreeting} from '../agents/registry.mjs'; // mode -> agent session (Black, Trade, Pink, onboarding) and greeting
 import {createDialogManager, dialogModeFromEnv, DIALOG_INSTRUCTIONS} from '../dialog/dialog-manager.mjs'; // per-call conversation steps and write gates
 import {loadTenantRoutes, resolveConfigForDid, resolveMediaStartRoute, didForMediaStart} from '../routing/tenant-routing.mjs'; // dialled number (DID) business routing
@@ -150,7 +151,10 @@ const sophieCallback = createSophieCallback({
   hasCapacity: () => !shuttingDown && activeCalls.size < maxCalls,
 });
 const salesOutbound = createTradeSalesOutbound({env:process.env,backendUrl:tenantRoutes.config.url,
-  hasCapacity:()=>!shuttingDown&&activeCalls.size<maxCalls});
+  hasCapacity:()=>!shuttingDown&&activeCalls.size<maxCalls,
+  prepareSession:route=>openAgentSession(route),
+  prepareGreeting:audioProviderConfig.provider==='deepgram'
+    ? route=>prepareSalesGreetingAudio(route,{key:audioProviderConfig.key}) : undefined});
 const ownerVoice = process.env.BMSPRO_OWNER_VOICE_ENABLED === 'true' && tenantRoutes.directTrade
   ? createOwnerVoiceHandler({
       authorizeControl,
@@ -414,6 +418,7 @@ wss.on('connection', media => {
     outputQueueGuard=createOutputQueueGuard({deepgram});
     log(`Connecting speech provider: ${deepgram ? 'deepgram-au' : 'gpt-live'}.`);
     live = deepgram ? new DeepgramVoice(client, {key: audioProviderConfig.key, voice:selectedVoice, acknowledgeLookups:true,
+        greetingAudio:outbound?.purpose==='sales_trade' ? outbound.preparedGreetingAudio : undefined,
         greeting: (businessConfig.mode === 'sales-trade' && businessConfig.inbound
           ? `Hi, thanks for calling BMS Pro Trade. My name is Tinara, the AI sales assistant. Is this ${businessConfig.contactName || 'the contact'} from ${businessConfig.businessName || 'the business'}?`
           : businessConfig.mode === 'sales-trade-unknown'
@@ -724,7 +729,10 @@ wss.on('connection', media => {
       const inboundCallerNumber = variables?.BMS_CALLER_ID ?? variables?._BMS_CALLER_ID ?? variables?.__BMS_CALLER_ID;
       const callbackToken = variables?.BMS_CALLBACK_TOKEN ?? variables?._BMS_CALLBACK_TOKEN ?? variables?.__BMS_CALLBACK_TOKEN;
       outbound = callbackToken ? sophieCallback?.take(callbackToken) ?? salesOutbound?.take(callbackToken) : undefined;
-      if (outbound?.purpose === 'sales_trade') salesOutbound?.mediaStarted(outbound.attemptId, outbound.callId);
+      if (outbound?.purpose === 'sales_trade') {
+        salesOutbound?.mediaStarted(outbound.attemptId, outbound.callId);
+        log(`Sales opening before dial: ${outbound.preparedGreetingAudio?.length ? 'ready' : 'live fallback'}.`);
+      }
       const invoiceCall = outbound?.purpose === 'overdue_invoice';
       const ownerCall=outbound?.purpose==='owner_requested';
       const ownerNotificationCall=outbound?.purpose==='owner_notification';
@@ -835,7 +843,7 @@ wss.on('connection', media => {
         log(`Opening a call-scoped ${businessConfig.mode} MCP session for DID ${businessConfig.did}.`);
         const timing = {onTiming: (phase, elapsedMs) => log(`MCP startup: phase=${phase} durationMs=${elapsedMs}`)};
         try {
-          businessSession = await openAgentSession(businessConfig, timing);
+          businessSession = outbound?.preparedSession ?? await openAgentSession(businessConfig, timing);
         } catch (error) {
           log(`MCP setup failed: mode=${businessConfig.mode} code=${safeCode(error?.code)}`);
           if (greetFirst) {

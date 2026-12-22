@@ -71,7 +71,7 @@ const readBody = async req => {
  * receipts file (BMSPRO_SALES_TRADE_RECEIPTS_FILE, default ./state/sales-trade-receipts.json) before it is
  * dialled, and a plan id with a receipt is never dialled again, also after a restart.
  */
-export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = originate, receiptsFile, now = Date.now}) {
+export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = originate, prepareSession, prepareGreeting, receiptsFile, now = Date.now}) {
   if (env.BMSPRO_SALES_TRADE_OUTBOUND_ENABLED !== 'true') return null;
   const secret = env.BMSPRO_SALES_TRADE_CONTROL_SECRET?.trim() || '';
   const callerId = env.BMSPRO_SALES_TRADE_CALLER_ID?.trim() || '';
@@ -155,15 +155,31 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
         const token = randomBytes(24).toString('hex');
         // Only the short opening travels in the dial request (this endpoint accepts at most 4096 bytes). Re-checked here; invalid or off means the standard greeting.
         const script = scriptsEnabled(env) ? parseScript(body.script) : null;
-        media.set(token, {purpose:'sales_trade', route:{mode:'sales-trade', url:url.toString(), token:body.scopeToken, did:callerId}, number:body.number,
+        const route={mode:'sales-trade', url:url.toString(), token:body.scopeToken, did:callerId,
+          leadId:body.leadId, callerNumber:body.number, contactName:body.contactName,
+          callType:knownSalesCallType(body.callType), script};
+        let preparedSession;
+        if (prepareSession) {
+          try { preparedSession=await prepareSession(route); }
+          catch { return {status:'FAILED',code:'SALES_MCP_UNAVAILABLE'}; }
+        }
+        let preparedGreetingAudio;
+        if (prepareGreeting) {
+          try { preparedGreetingAudio=await prepareGreeting(route); }
+          catch { /* Keep the existing live greeting if pre-rendering is unavailable. */ }
+        }
+        const entry={purpose:'sales_trade', route, preparedSession, preparedGreetingAudio, number:body.number,
           leadId:body.leadId, callId:body.callId, attemptId:body.id, contactName:body.contactName,
           // Optional and never trusted as free text: only a known call type is kept, anything else means the standard greeting.
           callType:knownSalesCallType(body.callType),
-          script});
-        setTimeout(() => media.delete(token), 45_000).unref();
+          script};
+        media.set(token,entry);
+        setTimeout(() => {if(media.get(token)===entry){media.delete(token);void preparedSession?.close();}},45_000).unref();
         let code;
-        const status = await dial({username, secret:amiSecret, number:body.number.slice(1), did:callerId, token, prefix, report:value => { code = value; }});
-        if (status === 'FAILED' || status === 'NO_ANSWER') media.delete(token);
+        let status;
+        try { status = await dial({username, secret:amiSecret, number:body.number.slice(1), did:callerId, token, prefix, report:value => { code = value; }}); }
+        catch (error) { media.delete(token); await preparedSession?.close(); throw error; }
+        if (status === 'FAILED' || status === 'NO_ANSWER') {media.delete(token);await preparedSession?.close();}
         // Only reported when the backend sent a script: true when it was accepted, false when it was rejected or switched off (then the standard greeting is used).
         return body.script === undefined ? {status, code} : {status, code, scriptApplied:Boolean(script)};
       })().catch(() => ({status:'UNKNOWN', code:'SALES_DIAL_UNVERIFIED'})).then(result => {
