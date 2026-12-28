@@ -44,6 +44,18 @@ test('Trade discovery carries the selected agent identity into inbound calls', a
   assert.equal(route.discoveredProfile.agentVoice, 'aura-2-thalia-en');
 });
 
+test('Trade discovery carries package entitlement and mapped extension for routing', async () => {
+  const routes = loadTenantRoutes(env);
+  for (const aiEnabled of [true, false]) {
+    const route = await resolveConfigForDid(did, routes, async () => json({
+      matched: true, brand: 'trade', did, businessId: 'business-a', aiEnabled,
+      forwardingExtension: '3101',
+    }));
+    assert.equal(route.aiEnabled, aiEnabled);
+    assert.equal(route.forwardingExtension, '3101');
+  }
+});
+
 test('unmapped numbers retain verified Black/Pink routing without leaking the Trade credential', async () => {
   const routes = loadTenantRoutes(env);
   for (const brand of ['black', 'pink']) {

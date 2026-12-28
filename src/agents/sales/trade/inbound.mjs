@@ -9,7 +9,8 @@ export async function resolveSalesInbound(route, callerNumber, callId, fetcher =
   });
   if (!response.ok) throw new Error('Sales inbound lookup failed.');
   const result = await response.json();
-  if (result?.status === 'UNKNOWN' || result?.status === 'AMBIGUOUS') return {status:result.status};
+  if (result?.status === 'UNKNOWN') return {status:'UNKNOWN',phone:number.startsWith('0')&&!number.startsWith('0061')?`+61${number.slice(1)}`:number.startsWith('0061')?`+${number.slice(2)}`:number.startsWith('+')?number:`+${number}`};
+  if (result?.status === 'AMBIGUOUS') return {status:'AMBIGUOUS'};
   if (result?.status !== 'MATCHED' || !/^[a-f0-9]{64}$/.test(result.leadId) ||
       !/^\+61[23478]\d{8}$/.test(result.phone) || typeof result.scopeToken !== 'string' ||
       result.scopeToken.length > 4096 || typeof result.contactName !== 'string' ||

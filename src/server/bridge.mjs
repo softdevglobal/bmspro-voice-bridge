@@ -751,7 +751,10 @@ wss.on('connection', media => {
             });
           log(`Sales inbound lookup: status=${inbound.status} callerId=${inboundCallerNumber ? 'provided' : 'missing'}`);
           businessConfig = inbound.status === 'MATCHED' ? inbound.config
-            : {mode:'sales-trade-unknown', did:tenantRoutes.salesInbound.did, inboundStatus:inbound.status};
+            : {mode:'sales-trade-unknown', did:tenantRoutes.salesInbound.did, inboundStatus:inbound.status,
+                ...(inbound.status==='UNKNOWN' && inbound.phone ? {callerNumber:inbound.phone,callId,
+                  createLeadUrl:new URL('/api/ai/mcp/sales/trade/inbound/lead',tenantRoutes.salesInbound.url).toString(),
+                  controlSecret:tenantRoutes.salesInbound.secret} : {})};
         } else businessConfig = await resolveMediaStartRoute(event, tenantRoutes);
       }
       catch (error) {
@@ -770,10 +773,20 @@ wss.on('connection', media => {
       }
       if (closing) return;
       log(`DID route ready: durationMs=${Math.round(performance.now() - routingStartedAt)}`);
+      if (!outbound && businessConfig.mode === 'trade' && !businessConfig.aiEnabled) {
+        const destination = ownerHandoffReadiness(ownerHandoff, businessConfig, event.channel_variables);
+        if (destination.status === 'READY' && await redirectToOwner(ownerHandoff, destination, undefined,
+          reason => log(`AI-inactive extension routing failed: ${reason}`))) {
+          log('AI-inactive call routed to the mapped extension.');
+          return finish('AI package inactive; routed to extension', false);
+        }
+        log(`AI-inactive extension routing unavailable: ${destination.status}`);
+        return finish('AI package inactive; extension routing unavailable');
+      }
       activityConfig = businessConfig;
       // Optional: the dialplan may pass the caller's number as BMS_CALLER_ID.
       activeCallerNumber = outbound?.number ?? inboundCallerNumber ?? null;
-      businessConfig = {...businessConfig, callerNumber: businessConfig.mode === 'sales-trade' && businessConfig.inbound
+      businessConfig = {...businessConfig, callerNumber: (businessConfig.mode === 'sales-trade' && businessConfig.inbound) || businessConfig.mode === 'sales-trade-unknown'
         ? businessConfig.callerNumber : activeCallerNumber,
         ...(outbound?.purpose==='sales_trade'?{leadId:outbound.leadId,contactName:outbound.contactName,callType:outbound.callType,script:outbound.script}:{} )};
       if (!outbound && businessConfig.mode === 'trade') {
