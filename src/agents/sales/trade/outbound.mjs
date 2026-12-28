@@ -177,7 +177,11 @@ export function createTradeSalesOutbound({env, backendUrl, hasCapacity, dial = o
         setTimeout(() => {if(media.get(token)===entry){media.delete(token);void preparedSession?.close();}},45_000).unref();
         let code;
         let status;
-        try { status = await dial({username, secret:amiSecret, number:body.number.slice(1), did:callerId, token, prefix, report:value => { code = value; }}); }
+        try { status = await dial({username, secret:amiSecret, number:body.number.slice(1), did:callerId, token, prefix, report:(value, reason) => {
+          const numericReason = /^\d{1,3}$/.test(reason ?? '') ? reason : null;
+          code = value === 'PBX_ORIGINATE_FAILED' && numericReason ? `PBX_ORIGINATE_FAILED_REASON_${numericReason}` : value;
+          if (value === 'PBX_ORIGINATE_FAILED') console.warn('[sales] Asterisk originate failed', {reason: numericReason ?? 'unavailable'});
+        }}); }
         catch (error) { media.delete(token); await preparedSession?.close(); throw error; }
         if (status === 'FAILED' || status === 'NO_ANSWER') {media.delete(token);await preparedSession?.close();}
         // Only reported when the backend sent a script: true when it was accepted, false when it was rejected or switched off (then the standard greeting is used).

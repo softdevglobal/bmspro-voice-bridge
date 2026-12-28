@@ -270,6 +270,7 @@ export async function resolveConfigForDid(did, routes, fetcher = fetch) {
           token: routes.directTrade.token,
           did,
           businessId: route.businessId,
+          aiEnabled: route.aiEnabled === true,
           ...(route.callback && {callback: route.callback}),
           ...(typeof route.forwardingExtension === 'string' && {
             forwardingExtension: route.forwardingExtension,

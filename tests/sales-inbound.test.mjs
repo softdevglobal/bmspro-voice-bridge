@@ -3,7 +3,8 @@ import test from 'node:test';
 import {resolveSalesInbound} from '../src/agents/sales/trade/inbound.mjs';
 import {loadTenantRoutes} from '../src/routing/tenant-routing.mjs';
 import {inboundIdentityInstructions} from '../src/agents/sales/trade/tools.mjs';
-import {openingGreeting} from '../src/agents/registry.mjs';
+import {openAgentSession, openingGreeting} from '../src/agents/registry.mjs';
+import {createUnknownSalesSession} from '../src/agents/sales/trade/unknown-session.mjs';
 
 const route={did:'0359111403',url:'https://backend.test/api/ai/mcp/sales/trade/inbound',secret:'s'.repeat(32)};
 test('matched incoming number creates a scoped Sales session', async()=>{
@@ -19,7 +20,34 @@ test('matched incoming number creates a scoped Sales session', async()=>{
 });
 test('unknown and ambiguous callers receive no lead binding',async()=>{
   assert.deepEqual(await resolveSalesInbound(route,'private','call-id',()=>assert.fail('No lookup')), {status:'UNKNOWN'});
+  assert.deepEqual(await resolveSalesInbound(route,'0412345678','call-id',()=>Response.json({status:'UNKNOWN'})), {status:'UNKNOWN',phone:'+61412345678'});
   assert.deepEqual(await resolveSalesInbound(route,'0412345678','call-id',()=>Response.json({status:'AMBIGUOUS'})), {status:'AMBIGUOUS'});
+});
+test('unknown Sales callers can hear approved Trade facts without lead tools',()=>{
+  const session=openAgentSession({mode:'sales-trade-unknown',did:route.did});
+  assert.deepEqual(session.tools,[]);
+  assert.match(session.voiceInstructions,/answer general questions about BMS Pro Trade/);
+  assert.match(session.voiceInstructions,/Jobs and calendar:/);
+  assert.match(session.voiceInstructions,/Never disclose saved customer details/);
+  assert.match(session.voiceInstructions,/invent prices/);
+  assert.equal(session.voiceInstructions,session.backendInstructions);
+});
+test('unknown caller can confirm a new lead tied to the calling number only',async()=>{
+  const config={mode:'sales-trade-unknown',inboundStatus:'UNKNOWN',callerNumber:'+61412345678',callId:'180d0d8f-4e19-43a1-b274-dd88a238b8e3',
+    createLeadUrl:'https://backend.test/api/ai/mcp/sales/trade/inbound/lead',controlSecret:'secret'};
+  let requests=0;
+  const session=createUnknownSalesSession(config,async(url,init)=>{
+    requests++;assert.equal(url,config.createLeadUrl);
+    assert.equal(init.headers.Authorization,'Bearer secret');
+    const body=JSON.parse(init.body);assert.equal(body.phone,config.callerNumber);
+    assert.equal(body.contactName,'Test Contact');return Response.json({status:'CREATED',leadId:'a'.repeat(64)});
+  });
+  assert.deepEqual(session.tools.map(tool=>tool.name),['create_inbound_lead']);
+  assert.deepEqual(await session.call('create_inbound_lead',{callerConfirmed:false}),{status:'REJECTED'});
+  assert.equal(requests,0);
+  assert.deepEqual(await session.call('create_inbound_lead',{callerConfirmed:true,contactName:'Test Contact',businessName:'Test Trade',tradeType:'Electrical',location:'Melbourne'}),{status:'CREATED'});
+  assert.equal(requests,1);
+  assert.deepEqual(createUnknownSalesSession({...config,inboundStatus:'AMBIGUOUS'}).tools,[]);
 });
 test('matched inbound greeting asks for the contact and business, then waits for confirmation',()=>{
   const greeting=openingGreeting({mode:'sales-trade',inbound:true,contactName:'Sherlock Holms',businessName:'Inbound Test'});
