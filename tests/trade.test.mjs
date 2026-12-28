@@ -185,6 +185,22 @@ test('problem matching keeps AI Knowledge and live service details together', as
   } finally { await session?.close(); await f.close(); }
 });
 
+test('help guide and safety rules reach both models only when knowledge search is available', async () => {
+  for (const knowledge of [true, false]) {
+    const f = await fixture({knowledge}); let session;
+    try {
+      session = await openTradeSession(f.config);
+      for (const text of [session.voiceInstructions, session.backendInstructions, session.voiceSteer.join(' ')]) {
+        assert.equal(/give no troubleshooting steps/.test(text), knowledge);
+        assert.equal(/type "tech_support"/.test(text), knowledge);
+      }
+      assert.ok(session.voiceSteer.every(part => part.length <= VOICE_STEER_PART_MAX_CHARS));
+      assert.equal(/before suggesting a service/.test(session.turnInstructions), knowledge);
+      assert.equal(/start at Part 1/.test(session.backendInstructions), knowledge);
+    } finally { await session?.close(); await f.close(); }
+  }
+});
+
 test('job tools reach the model without retry keys or job-change contacts, and cancel uses the verified lookup', async () => {
   const f = await fixture({actions: true, jobs: true}); let session;
   try {
