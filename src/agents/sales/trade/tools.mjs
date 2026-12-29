@@ -107,15 +107,21 @@ function offersDemo(call, script) {
 export const coreSafetyStart = () => 'This is an approved sales call. Ask for the intended contact before discussing lead details. If the person is unavailable, end the sales conversation. If they ask not to be called again or confirm a wrong number, call suppress_contact immediately and stop persuasion; if it fails, stop outreach and tell staff to check.';
 export const coreSafetyEnd = () => `Do not ask for payment details or passwords. Use the scoped tools only for this lead. The call brief is already loaded in these instructions, so never call get_lead_context or get_next_action to start or carry on the conversation; call get_lead_context only right before save_qualification or schedule_follow_up, to read the current version. Save only confirmed qualification and observed outcomes. ${OUTCOME_RULE} Schedule a follow-up only after explicit agreement, and never claim it is saved before CONFIRMED. An uncertain tool result requires checking the saved record, never inventing success. Keep the conversation brief.`;
 
+// G03 discovery. Sathi must approve DISCOVERY-V1 before this is switched on: then check DISCOVERY_RULE says what was approved.
+export const DISCOVERY_APPROVED = false;
+export const DISCOVERY_BAN = 'Do not run discovery questions, do not use urgency';
+export const DISCOVERY_RULE = 'Discovery: you may ask a few short questions to find their real problem, but only after they say yes. First ask permission, for example whether you may ask a quick question or two, and ask nothing until they agree. Then ask one question at a time and wait for the answer. Ask at most three questions on the call, unless they invite more. If they ask you something, answer it before you ask anything else. If they say they are busy or driving, say no, or do not want questions, stop at once: ask no more questions, do not pitch, offer to call another time and end politely. When they describe a problem, say it back in their words and check you have it right, then call get_lead_context for the current version and save_qualification with need: status CONFIRMED only if they agreed, INFERRED if you worked it out, DISPUTED if they said it is wrong. After that, speak only to that problem. This replaces any earlier line that forbids these questions or limits you to one question. The need is the one thing you may save unconfirmed, because its status records that. Every other rule still applies.';
+
 /** Tinara's full instructions for one sales call: the fixed safety rules, then the call type and style. `script` is optional (see callBriefInstructions). */
-export function salesInstructions({available, call, planFacts, featureFacts, script}) {
+export function salesInstructions({available, call, planFacts, featureFacts, script, discovery = DISCOVERY_APPROVED}) {
   const demoOffer = offersDemo(call, script) ? ` ${pick(script?.demoOfferText, DEMO_OFFER_RULE)}` : '';
-  const core = `${TINARA_PERSONA} ${featureFactsInstructions(featureFacts) || FEATURE_FACTS} ${TINARA_ROUTES} ${pick(script?.rules?.safety_start, coreSafetyStart())} ${available.includes('search_sales_knowledge')?KNOWLEDGE_RULE:NO_KNOWLEDGE_RULE}${available.includes('get_plan_facts')?` ${FACTS_RULE}`:''} ${pick(script?.rules?.safety_end, coreSafetyEnd())}${demoOffer}`;
+  const persona = discovery ? TINARA_PERSONA.replace(DISCOVERY_BAN, 'Do not use urgency') : TINARA_PERSONA;
+  const core = `${persona} ${featureFactsInstructions(featureFacts) || FEATURE_FACTS} ${TINARA_ROUTES} ${pick(script?.rules?.safety_start, coreSafetyStart())} ${available.includes('search_sales_knowledge')?KNOWLEDGE_RULE:NO_KNOWLEDGE_RULE}${available.includes('get_plan_facts')?` ${FACTS_RULE}`:''} ${pick(script?.rules?.safety_end, coreSafetyEnd())}${demoOffer}`;
   const brief = callBriefInstructions(call, available, script);
   const rules = script?.rules;
   const scope = `${pick(rules?.campaign, CAMPAIGN_RULE)} ${verifiedRouteInstructions(call, script)} ${available.includes('stop_recording')?pick(rules?.stop_recording, STOP_RECORDING_RULE):pick(rules?.stop_recording_none, NO_STOP_RECORDING_RULE)} ${available.includes('request_human_handoff')?pick(rules?.handoff, HANDOFF_RULE):pick(rules?.handoff_none, NO_HANDOFF_RULE)} ${BOOKING_TOOLS.every(name => available.includes(name))?pick(rules?.booking, BOOKING_RULE):pick(rules?.booking_none, NO_BOOKING_RULE)} ${available.includes('send_demo_link')?pick(rules?.link, LINK_RULE):pick(rules?.link_none, NO_LINK_RULE)}`;
   const plans = planFactsInstructions(planFacts, available);
-  return [core, scope, previousContactInstructions(call?.memory), brief, plans].filter(Boolean).join(' ');
+  return [core, scope, previousContactInstructions(call?.memory), brief, plans, discovery ? DISCOVERY_RULE : ''].filter(Boolean).join(' ');
 }
 
 /** Lead names are private comparison data until the inbound caller identifies themselves. */
