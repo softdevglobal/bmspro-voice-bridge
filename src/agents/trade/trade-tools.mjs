@@ -148,7 +148,8 @@ export async function openTradeSession(config, {onTiming} = {}) {
     closed = false;
   const transport = new StreamableHTTPClientTransport(new URL(config.url), {
     requestInit: {
-      headers: {Authorization: `Bearer ${config.token}`, 'X-BMSPro-DID': config.did},
+      headers: {Authorization: `Bearer ${config.token}`, 'X-BMSPro-DID': config.did,
+        ...(typeof config.callId === 'string' ? {'X-BMSPro-Call-Id': config.callId} : {})},
       redirect: 'error',
     },
     fetch: (url, init) => {

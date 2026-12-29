@@ -27,12 +27,16 @@ export function createCallRecord({callId, now = () => Date.now()}) {
   let callbackAttemptId;
   let ownerScheduledCall=false;
   let quotationFollowUpCall=false;
+  let allowanceReservationId;
 
   return {
     callback(id,ownerRequested=false,quotation=false) {
       if (typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)) callbackAttemptId = id;
       ownerScheduledCall=ownerRequested===true;
       quotationFollowUpCall=quotation===true;
+    },
+    allowanceReservation(id) {
+      if (typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) allowanceReservationId = id;
     },
     /** Same OpenAI transcript events the transcript file uses; fragments are merged into turns. */
     event(event) {
@@ -85,6 +89,7 @@ export function createCallRecord({callId, now = () => Date.now()}) {
         endReason: endReason ?? 'call ended',
         callerNumber,
         ...(callbackAttemptId && {callbackAttemptId}),
+        ...(allowanceReservationId && {allowanceReservationId}),
         ...(callbackAttemptId&&ownerScheduledCall?{ownerScheduledCall:true}:{}),
         ...(callbackAttemptId&&quotationFollowUpCall?{quotationFollowUpCall:true}:{}),
         tools,
@@ -100,25 +105,40 @@ export function createCallRecord({callId, now = () => Date.now()}) {
  * secret + DID + pinned business). Only for direct Trade calls. Never throws.
  */
 export async function sendTradeCallRecord({config, businessId, record, fetcher = fetch, log = () => {}}) {
-  try {
-    if (config?.mode !== 'trade' || !config.url || !config.token || !config.did || !businessId) return false;
-    const url = new URL(config.url);
-    url.pathname = '/api/ai/calls';
-    url.search = '';
-    const response = await fetcher(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.token}`, 'X-BMSPro-DID': config.did, 'X-BMSPro-Trade-Business': businessId,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(record.build()),
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-    });
-    log(`Call log: saved=${response.ok} status=${response.status}`);
-    return response.ok;
-  } catch {
-    log('Call log: could not be sent; call already ended normally.');
-    return false;
+  if (config?.mode !== 'trade' || !config.url || !config.token || !config.did || !businessId) return false;
+  const url = new URL(config.url);
+  url.pathname = '/api/ai/calls';
+  url.search = '';
+  const body = JSON.stringify(record.build());
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await fetcher(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.token}`, 'X-BMSPro-DID': config.did, 'X-BMSPro-Trade-Business': businessId,
+          'Content-Type': 'application/json',
+        },
+        body,
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.ok) {
+        log(`Call log: saved=true status=${response.status}`);
+        return true;
+      }
+      // The endpoint is idempotent by callId. Retry only transient responses;
+      // a 4xx is a schema/auth issue that another request will not repair.
+      if (![408, 429, 500, 502, 503, 504].includes(response.status) || attempt === 3) {
+        log(`Call log: saved=false status=${response.status}`);
+        return false;
+      }
+    } catch {
+      if (attempt === 3) {
+        log('Call log: could not be sent; call already ended normally.');
+        return false;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, attempt * 500));
   }
+  return false;
 }
