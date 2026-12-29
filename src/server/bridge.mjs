@@ -285,6 +285,7 @@ wss.on('connection', media => {
   };
   let inputBytes = 0, outputBytes = 0;
   let setupStartedAt, backendReadyAt, liveReadyAt, answeredAt, firstAudioAt, firstPlaybackAt;
+  let allowanceTimer = null;
   let toolsEnabled = false;
   let greetingTranscript = '', greetingNameConfirmed = false;
 
@@ -360,6 +361,7 @@ wss.on('connection', media => {
   const finish = (reason, hangupMedia = true) => {
     if (closing) return;
     closing = true;
+    if (allowanceTimer) clearTimeout(allowanceTimer);
     if (outbound?.purpose === 'sales_trade') salesOutbound?.mediaEnded(outbound.attemptId, outbound.callId);
     listenerFeed?.close();
     endReason = reason;
@@ -562,7 +564,7 @@ wss.on('connection', media => {
           } else {
             handoffAttempted = true;
             draftTyping.stop();
-            const current = await resolveConfigForDid(businessConfig.did, tenantRoutes).catch(() => null);
+            const current = await resolveConfigForDid(businessConfig.did, tenantRoutes, fetch, callId).catch(() => null);
             if (closing) return;
             const stillMapped = current?.mode === 'trade' && current.businessId === businessConfig.businessId &&
               current.forwardingExtension === ownerDestination.extension;
@@ -755,7 +757,7 @@ wss.on('connection', media => {
                 ...(inbound.status==='UNKNOWN' && inbound.phone ? {callerNumber:inbound.phone,callId,
                   createLeadUrl:new URL('/api/ai/mcp/sales/trade/inbound/lead',tenantRoutes.salesInbound.url).toString(),
                   controlSecret:tenantRoutes.salesInbound.secret} : {})};
-        } else businessConfig = await resolveMediaStartRoute(event, tenantRoutes);
+        } else businessConfig = await resolveMediaStartRoute(event, tenantRoutes, fetch, callId);
       }
       catch (error) {
         const message = error instanceof Error ? error.message : '';
@@ -773,6 +775,9 @@ wss.on('connection', media => {
       }
       if (closing) return;
       log(`DID route ready: durationMs=${Math.round(performance.now() - routingStartedAt)}`);
+      if (businessConfig?.mode === 'trade' && businessConfig.allowanceReservationId) {
+        callRecord.allowanceReservation(businessConfig.allowanceReservationId);
+      }
       if (!outbound && businessConfig.mode === 'trade' && !businessConfig.aiEnabled) {
         const destination = ownerHandoffReadiness(ownerHandoff, businessConfig, event.channel_variables);
         if (destination.status === 'READY' && await redirectToOwner(ownerHandoff, destination, undefined,
@@ -1104,6 +1109,9 @@ wss.on('connection', media => {
             // until actual greeting audio is available, not just session.started.
             command('ANSWER');
             answeredAt = performance.now();
+            if (businessConfig?.mode === 'trade' && Number.isInteger(businessConfig.maxAiServiceMs) && businessConfig.maxAiServiceMs > 0) {
+              allowanceTimer = setTimeout(() => finish('AI allowance reservation reached its service cap'), businessConfig.maxAiServiceMs);
+            }
             listenerFeed = liveListen?.start(callId, businessConfig, {variables: outbound ? null : variables});
             clearTimeout(setupTimer);
             reportActivity('call_answered', {status: 'answered'});
