@@ -113,3 +113,15 @@ test('endpoint and secret are required together; unsafe URLs and shared credenti
     {BMSPRO_ALLOW_HTTP_FOR_LOCAL_TEST: 'false'}]) assert.throws(() => loadTenantRoutes({...env, ...patch}));
   assert.ok(loadTenantRoutes({...env, BMSPRO_TRADE_MCP_URL: 'https://trade.example.com/api/ai/mcp'}).directTrade);
 });
+
+test('a new call names itself to Trade so minutes can be held; other lookups do not', async () => {
+  const routes = loadTenantRoutes(env);
+  const seen = [];
+  const fetcher = async (url, init) => {
+    seen.push(init.headers['X-BMSPro-Call-Id']);
+    return json({matched: true, did, brand: 'trade', businessId: 'a', aiEnabled: true});
+  };
+  await resolveConfigForDid(did, routes, fetcher, 'call-1234-abcd');
+  await resolveConfigForDid(did, routes, fetcher);
+  assert.deepEqual(seen, ['call-1234-abcd', undefined]);
+});
