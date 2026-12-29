@@ -199,7 +199,8 @@ export function configForDid(did, routes, brand) {
 
 // Works out which business and mode a DID belongs to. Checks onboarding, then direct Trade, then the backend.
 // `fetcher` is the HTTP function; tests can replace it.
-export async function resolveConfigForDid(did, routes, fetcher = fetch) {
+// `callId` is given only for a new phone call, so Trade can hold AI minutes for it until its log arrives.
+export async function resolveConfigForDid(did, routes, fetcher = fetch, callId = undefined) {
   // The DID must be 6-15 digits, with no spaces or "+".
   if (!/^\d{6,15}$/.test(did)) throw new Error('Use 6-15 DID digits without spaces or +.');
   // Onboarding numbers are known locally, so no network lookup is needed.
@@ -214,7 +215,8 @@ export async function resolveConfigForDid(did, routes, fetcher = fetch) {
       // POST to Trade's discovery endpoint with the Trade secret and the DID.
       discovery = await fetcher(routes.directTrade.discoveryUrl, {
         method: 'POST',
-        headers: {Authorization: `Bearer ${routes.directTrade.token}`, 'X-BMSPro-DID': did},
+        headers: {Authorization: `Bearer ${routes.directTrade.token}`, 'X-BMSPro-DID': did,
+          ...(callId && {'X-BMSPro-Call-Id': callId})},
         // Give up after 15 seconds, and refuse redirects.
         signal: AbortSignal.timeout(15000),
         redirect: 'error',
@@ -321,6 +323,6 @@ export async function resolveConfigForDid(did, routes, fetcher = fetch) {
 }
 
 // Entry point used by the bridge when a call starts: read the DID from the Asterisk event, then resolve its config.
-export async function resolveMediaStartRoute(event, routes, fetcher = fetch) {
-  return resolveConfigForDid(didForMediaStart(event), routes, fetcher);
+export async function resolveMediaStartRoute(event, routes, fetcher = fetch, callId = undefined) {
+  return resolveConfigForDid(didForMediaStart(event), routes, fetcher, callId);
 }

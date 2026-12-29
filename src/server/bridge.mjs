@@ -755,7 +755,7 @@ wss.on('connection', media => {
                 ...(inbound.status==='UNKNOWN' && inbound.phone ? {callerNumber:inbound.phone,callId,
                   createLeadUrl:new URL('/api/ai/mcp/sales/trade/inbound/lead',tenantRoutes.salesInbound.url).toString(),
                   controlSecret:tenantRoutes.salesInbound.secret} : {})};
-        } else businessConfig = await resolveMediaStartRoute(event, tenantRoutes);
+        } else businessConfig = await resolveMediaStartRoute(event, tenantRoutes, fetch, callId);
       }
       catch (error) {
         const message = error instanceof Error ? error.message : '';
