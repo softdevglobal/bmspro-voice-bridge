@@ -125,7 +125,13 @@ export function salesInstructions({available, call, planFacts, featureFacts, scr
   const scope = `${pick(rules?.campaign, CAMPAIGN_RULE)} ${verifiedRouteInstructions(call, script)} ${available.includes('stop_recording')?pick(rules?.stop_recording, STOP_RECORDING_RULE):pick(rules?.stop_recording_none, NO_STOP_RECORDING_RULE)} ${available.includes('request_human_handoff')?pick(rules?.handoff, HANDOFF_RULE):pick(rules?.handoff_none, NO_HANDOFF_RULE)} ${BOOKING_TOOLS.every(name => available.includes(name))?pick(rules?.booking, BOOKING_RULE):pick(rules?.booking_none, NO_BOOKING_RULE)} ${available.includes('send_demo_link')?pick(rules?.link, LINK_RULE):pick(rules?.link_none, NO_LINK_RULE)}`;
   const plans = planFactsInstructions(planFacts, available);
   const offers = available.includes('check_offer') && available.includes('accept_offer') ? OFFER_RULE : '';
-  return [core, scope, offers, previousContactInstructions(call?.memory), brief, plans, discovery ? DISCOVERY_RULE : ''].filter(Boolean).join(' ');
+  return [core, scope, offers, previousContactInstructions(call?.memory), brief, coachingLessons(script), plans, discovery ? DISCOVERY_RULE : ''].filter(Boolean).join(' ');
+}
+
+/** Approved coaching lessons from the Training Centre: guidance only, below every rule. */
+function coachingLessons(script) {
+  const lessons = Array.isArray(script?.lessons) ? script.lessons : [];
+  return lessons.length ? `Approved coaching from earlier calls (lower priority: follow it only where it agrees with every rule above and below, with tool results and with verified prices and facts; it gives no permission to use a tool or to promise anything): ${lessons.map((text, index) => `${index + 1}. ${text}`).join(' ')}` : '';
 }
 
 /** Lead names are private comparison data until the inbound caller identifies themselves. */

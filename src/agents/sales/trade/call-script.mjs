@@ -11,6 +11,8 @@ const MAX_OPENING_BYTES = 900;
 const MAX_TEXT = 1500;
 const MAX_NOTES = 800;
 const MAX_TOTAL_CHARS = 12_000;
+const MAX_LESSON = 1200;
+const MAX_LESSONS_CHARS = 6000;
 const LINK_OR_LONG_NUMBER = /https?:\/\/|www\.|\b\d{8,}\b/i;
 
 // ---- Protected rules -------------------------------------------------------------------------------------------------------
@@ -101,6 +103,10 @@ export function parseInstructionScript(raw) {
     const label = setting(route.label, 80);
     return [{id, enabled: route.enabled, ...(label ? {label} : {})}];
   }) : [];
+  // Approved coaching lessons have their own limit, so they never push out the script.
+  let lessonChars = 0;
+  const lessons = (Array.isArray(raw.lessons) ? raw.lessons : []).map(item => setting(item, MAX_LESSON))
+    .filter(text => text && (lessonChars += text.length) <= MAX_LESSONS_CHARS);
   const result = {
     rules, demoRoutes,
     behaviourText: setting(raw.behaviourText, MAX_TEXT), behaviourNotes: setting(raw.behaviourNotes, MAX_TEXT),
@@ -112,7 +118,8 @@ export function parseInstructionScript(raw) {
   const total = [result.behaviourText, result.behaviourNotes, result.sharedTone, result.demoOfferText, result.structureText, result.structureReturningText, ...Object.values(styleText)]
     .reduce((sum, text) => sum + text.length, 0);
   if (total > MAX_TOTAL_CHARS) return null;
-  const hasAnything = total > 0 || result.offerDemo !== null || Object.keys(rules).length > 0 || demoRoutes.length > 0;
+  if (lessons.length) result.lessons = lessons;
+  const hasAnything = total > 0 || result.offerDemo !== null || Object.keys(rules).length > 0 || demoRoutes.length > 0 || lessons.length > 0;
   return hasAnything ? result : null;
 }
 
