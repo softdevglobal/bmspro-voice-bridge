@@ -1,4 +1,5 @@
 import {sendSalesTranscript} from '../agents/sales/trade/transcript.mjs';
+import {sendSalesUsage} from '../agents/sales/trade/usage.mjs';
 import http from 'node:http'; // plain http server 
 import { randomUUID } from 'node:crypto'; // unique IDs for calls and telemetry events
 import OpenAI from 'openai'; // open ai SDK client
@@ -286,6 +287,7 @@ wss.on('connection', media => {
   let inputBytes = 0, outputBytes = 0;
   let setupStartedAt, backendReadyAt, liveReadyAt, answeredAt, firstAudioAt, firstPlaybackAt;
   let allowanceTimer = null;
+  let salesUsage = {}; // latest token totals, for the sales call's cost record
   let toolsEnabled = false;
   let greetingTranscript = '', greetingNameConfirmed = false;
 
@@ -355,6 +357,8 @@ wss.on('connection', media => {
   const release = () => {
     if (released) return;
     released = true; clearTimeout(finalTimer); clearTimeout(durationTimer); activeCalls.delete(media); stopCalls.delete(media);
+    // Sent here, after the voice session's final totals have arrived.
+    void sendSalesUsage({config: businessConfig, record: callRecord, usage: salesUsage, log});
     void transcript?.close(endReason);
   };
     // End the call for any reason (hangup, error, timeout, shutdown). Safe to call repeatedly.
@@ -1054,6 +1058,7 @@ wss.on('connection', media => {
           log(`OpenAI event: ${safeCode(event.type)}`);
         if (event.type === 'session.usage.updated') {
           const usage = usageFromEvent(event);
+          if (Object.keys(usage).length) salesUsage = usage;
           if (Object.keys(usage).length) reportActivity('usage_updated', {usage});
         }
         if (!outbound && !closing && answeredAt !== undefined && event.type === 'session.delegation.created') draftTyping.start();
@@ -1070,6 +1075,7 @@ wss.on('connection', media => {
         }
         if (event.type === 'session.closed') {
           const finalUsage = usageFromEvent(event);
+          if (Object.keys(finalUsage).length) salesUsage = finalUsage;
           if (Object.keys(finalUsage).length) reportActivity('usage_updated', {usage: finalUsage});
           log(`OpenAI session finalized; reason=${safeCode(event.reason)}`);
           if (!closing) { ready = false; finish('OpenAI session closed'); }
