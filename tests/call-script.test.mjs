@@ -123,7 +123,7 @@ test('without booking tools a demo_booking call can never use an edited booking 
 
 test('the demo offer follows the call type unless the page switches it', () => {
   const call = c => salesInstructions({available: ALL_TOOLS, call: c, planFacts: undefined, featureFacts: undefined, script: c.script});
-  const offer = 'Whenever the person shows interest';
+  const offer = 'When the person shows interest';
   assert.ok(call({callType: 'intro'}).includes(offer));
   assert.ok(!call({callType: 'demo_followup'}).includes(offer));
   const on = salesInstructions({available: ALL_TOOLS, call: {callType: 'demo_followup'}, script: {offerDemo: true}});
